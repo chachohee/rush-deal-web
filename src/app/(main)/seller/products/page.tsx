@@ -1,49 +1,48 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useAuthStore } from "@/store/authStore";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
+import { useToast } from "@/components/ui/Toast";
+import type { Product } from "@/types";
+import { getErrorMessage } from "@/lib/apiError";
 
 export default function SellerProductsPage() {
-  const router = useRouter();
-  const user = useAuthStore((s) => s.user);
+  const user = useRequireAuth(["SELLER", "MASTER"]);
   const queryClient = useQueryClient();
-
-  useEffect(() => {
-    if (!user) { router.replace("/login"); return; }
-    if (user.role !== "SELLER" && user.role !== "MASTER") router.replace("/timedeals");
-  }, [user, router]);
+  const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
     queryKey: ["seller-products"],
     queryFn: async () => {
-      const res = await api.get("/api/v1/products?size=100&sort=createdAt,desc");
+      const res = await api.get("/api/v1/products/seller/me?size=100&sort=createdAt,desc");
       return res.data;
     },
-    enabled: !!user && (user.role === "SELLER" || user.role === "MASTER"),
+    enabled: !!user,
   });
 
   const disableMutation = useMutation({
     mutationFn: (id: string) => api.post(`/api/v1/products/${id}/disable`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["seller-products"] }),
+    onError: (e) => toast(getErrorMessage(e, "비활성화하지 못했습니다"), "error"),
   });
 
   const enableMutation = useMutation({
     mutationFn: (id: string) => api.post(`/api/v1/products/${id}/enable`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["seller-products"] }),
+    onError: (e) => toast(getErrorMessage(e, "활성화하지 못했습니다"), "error"),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/api/v1/products/${id}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["seller-products"] }),
+    onError: (e) => toast(getErrorMessage(e, "삭제하지 못했습니다"), "error"),
   });
 
   if (!user) return null;
 
-  const products = data?.content ?? data?.data?.content ?? [];
+  const products: Product[] = data?.content ?? data?.data?.content ?? [];
 
   return (
     <div>
@@ -84,7 +83,7 @@ export default function SellerProductsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {products.map((p: any) => (
+              {products.map((p) => (
                 <tr key={p.productId} className="hover:bg-gray-50 transition-colors">
                   <td className="px-3 py-2">
                     <div className="w-12 h-12 bg-gray-50 overflow-hidden flex items-center justify-center">
@@ -109,7 +108,7 @@ export default function SellerProductsPage() {
                       >
                         수정
                       </Link>
-                      {p.status === "DISABLED" ? (
+                      {!p.isActive ? (
                         <button
                           onClick={() => enableMutation.mutate(p.productId)}
                           disabled={enableMutation.isPending}

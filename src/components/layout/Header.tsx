@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
-import { useState, useEffect, useRef } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
 import { useAuthStore } from "@/store/authStore";
 import api from "@/lib/axios";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import SearchBox from "@/components/layout/SearchBox";
+import { useNotificationSocket } from "@/hooks/useNotificationSocket";
 import NotificationBell from "@/components/notification/NotificationBell";
 
 export default function Header() {
@@ -16,7 +17,7 @@ export default function Header() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setMenuOpen(false); }, [pathname]);
+  useNotificationSocket();
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -29,7 +30,7 @@ export default function Header() {
 
   const handleLogout = async () => {
     try { await api.post("/api/v1/auth/logout"); } catch { /* ignore */ }
-    finally { clearAuth(); router.push("/timedeals"); }
+    finally { clearAuth(); setMenuOpen(false); router.push("/timedeals"); }
   };
 
   const navLinks = [
@@ -72,7 +73,9 @@ export default function Header() {
         </nav>
 
         {/* 검색바 */}
-        <SearchBox variant="desktop" />
+        <Suspense fallback={<div className="hidden md:flex flex-1 max-w-xs" />}>
+          <SearchBox variant="desktop" />
+        </Suspense>
 
         {/* 데스크톱 우측 */}
         <div className="hidden md:flex items-center gap-3 shrink-0">
@@ -126,7 +129,9 @@ export default function Header() {
           {menuOpen && (
             <div className="absolute top-14 left-0 right-0 bg-white border-b border-gray-200 z-50">
               <nav className="px-6 py-4 flex flex-col gap-1">
-                <SearchBox variant="mobile" />
+                <Suspense fallback={null}>
+                  <SearchBox variant="mobile" onSearch={() => setMenuOpen(false)} />
+                </Suspense>
                 {user && (
                   <p className="text-xs text-gray-400 pb-3 border-b border-gray-100 mb-2">
                     {user.name} · {user.role === "MASTER" ? "관리자" : user.role === "SELLER" ? "판매자" : "일반회원"}
@@ -136,6 +141,7 @@ export default function Header() {
                   <Link
                     key={link.href}
                     href={link.href}
+                    onClick={() => setMenuOpen(false)}
                     className={`py-2.5 text-sm font-medium transition-colors ${
                       isActive(link.href) ? "text-gray-900" : "text-gray-500"
                     }`}
@@ -150,8 +156,8 @@ export default function Header() {
                     </button>
                   ) : (
                     <div className="flex gap-4">
-                      <Link href="/login" className="text-sm font-medium text-gray-500">로그인</Link>
-                      <Link href="/signup" className="text-sm font-semibold text-blue-600">회원가입</Link>
+                      <Link href="/login" onClick={() => setMenuOpen(false)} className="text-sm font-medium text-gray-500">로그인</Link>
+                      <Link href="/signup" onClick={() => setMenuOpen(false)} className="text-sm font-semibold text-blue-600">회원가입</Link>
                     </div>
                   )}
                 </div>

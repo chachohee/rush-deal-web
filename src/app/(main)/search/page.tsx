@@ -1,9 +1,14 @@
 "use client";
 
+import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import api from "@/lib/axios";
+import Highlight from "@/components/timedeal/Highlight";
 import TimeDealCard from "@/components/timedeal/TimeDealCard";
+import type { TimeDealSummary } from "@/types";
+
+type SearchHit = TimeDealSummary & { highlights?: Record<string, string[]> };
 
 const PAGE_SIZE = 12;
 
@@ -14,7 +19,16 @@ const FIELD_LABEL: Record<string, string> = {
   description: "설명",
 };
 
+// useSearchParams 를 쓰는 부분은 Suspense 안에 있어야 배포용 빌드가 된다
 export default function SearchPage() {
+  return (
+    <Suspense fallback={null}>
+      <SearchResults />
+    </Suspense>
+  );
+}
+
+function SearchResults() {
   const searchParams = useSearchParams();
   const q = (searchParams.get("q") ?? "").trim();
 
@@ -45,7 +59,7 @@ export default function SearchPage() {
     enabled: !!q,
   });
 
-  const results: any[] = data?.pages.flatMap(
+  const results: SearchHit[] = data?.pages.flatMap(
     (p) => p?.content ?? p?.data?.content ?? []
   ) ?? [];
 
@@ -79,18 +93,18 @@ export default function SearchPage() {
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-            {results.map((hit: any) => {
-              const highlights: Record<string, string[]> = hit.highlights ?? {};
+            {results.map((hit) => {
+              const highlights = hit.highlights ?? {};
               const matched = Object.entries(highlights).filter(([f]) => f !== "description");
               return (
-                <div key={hit.id ?? hit.timeDealId} className="flex flex-col">
+                <div key={hit.id} className="flex flex-col">
                   <TimeDealCard deal={hit} />
                   {matched.length > 0 && (
                     <div className="px-4 py-2 -mt-px border border-t-0 border-gray-200 bg-white text-xs text-zinc-500 flex flex-col gap-0.5 [&_mark]:bg-yellow-200 [&_mark]:text-gray-900 [&_mark]:px-0.5">
                       {matched.map(([field, snippets]) => (
                         <span key={field} className="truncate">
                           <span className="text-zinc-400 mr-1.5">{FIELD_LABEL[field] ?? field}</span>
-                          <span dangerouslySetInnerHTML={{ __html: snippets[0] ?? "" }} />
+                          <Highlight html={snippets[0] ?? ""} />
                         </span>
                       ))}
                     </div>

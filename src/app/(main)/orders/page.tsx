@@ -1,15 +1,14 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import api from "@/lib/axios";
-import { useAuthStore } from "@/store/authStore";
-import { useEffect } from "react";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
+import type { OrderSummary, Page } from "@/types";
 
 const STATUS: Record<string, { label: string; dot: string }> = {
-  PENDING:            { label: "주문접수", dot: "bg-zinc-400" },
-  PENDING_PAYMENT:    { label: "결제대기", dot: "bg-blue-500" },
+  PENDING:            { label: "결제대기", dot: "bg-blue-500" },
   PAID:               { label: "결제완료", dot: "bg-green-500" },
   PURCHASE_CONFIRMED: { label: "구매확정", dot: "bg-zinc-300" },
   CANCELLED:          { label: "취소됨",   dot: "bg-red-400" },
@@ -18,18 +17,22 @@ const STATUS: Record<string, { label: string; dot: string }> = {
 
 export default function OrdersPage() {
   const router = useRouter();
-  const user = useAuthStore((s) => s.user);
+  const user = useRequireAuth();
 
-  useEffect(() => { if (!user) router.replace("/login"); }, [user, router]);
-
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ["orders"],
-    queryFn: async () => {
-      const res = await api.get("/api/v1/orders?size=20&sort=orderedAt,desc");
-      return res.data;
+    queryFn: async ({ pageParam }) => {
+      const res = await api.get<{ data: Page<OrderSummary> }>(
+        `/api/v1/orders?size=20&page=${pageParam}&sort=orderedAt,desc`
+      );
+      return res.data.data;
     },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => (lastPage.last ? undefined : lastPage.number + 1),
     enabled: !!user,
   });
+
+  if (!user) return null;
 
   if (isLoading) {
     return (
@@ -41,7 +44,7 @@ export default function OrdersPage() {
     );
   }
 
-  const orders = data?.data?.content ?? [];
+  const orders = data?.pages.flatMap((p) => p.content) ?? [];
 
   return (
     <div>
@@ -56,7 +59,7 @@ export default function OrdersPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-px bg-gray-200">
-          {orders.map((order: any) => {
+          {orders.map((order) => {
             const s = STATUS[order.orderStatus] ?? { label: order.orderStatus, dot: "bg-zinc-300" };
             const itemName = order.firstProductName ?? "상품";
             const extraCount = (order.itemCount ?? 1) - 1;
@@ -82,7 +85,7 @@ export default function OrdersPage() {
                   </div>
                 </Link>
 
-                {order.orderStatus === "PENDING_PAYMENT" && (
+                {order.orderStatus === "PENDING" && (
                   <div className="px-5 pb-4">
                     <button
                       onClick={() => router.push(`/payment/${order.orderId}`)}
@@ -95,6 +98,18 @@ export default function OrdersPage() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {hasNextPage && (
+        <div className="mt-8 text-center">
+          <button
+            onClick={() => fetchNextPage()}
+            disabled={isFetchingNextPage}
+            className="px-8 py-2.5 border border-gray-300 text-sm font-medium text-zinc-600 hover:border-gray-900 hover:text-gray-900 transition-colors disabled:opacity-40"
+          >
+            {isFetchingNextPage ? "불러오는 중..." : "더보기"}
+          </button>
         </div>
       )}
     </div>

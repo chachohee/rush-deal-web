@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { useAuthStore } from "@/store/authStore";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
+import type { TimeDealSummary } from "@/types";
 
 const STATUS_DOT: Record<string, { label: string; dot: string }> = {
   SCHEDULED:   { label: "예정",   dot: "bg-blue-500" },
@@ -16,26 +15,20 @@ const STATUS_DOT: Record<string, { label: string; dot: string }> = {
 };
 
 export default function SellerTimeDealsPage() {
-  const router = useRouter();
-  const user = useAuthStore((s) => s.user);
-
-  useEffect(() => {
-    if (!user) { router.replace("/login"); return; }
-    if (user.role !== "SELLER" && user.role !== "MASTER") router.replace("/timedeals");
-  }, [user, router]);
+  const user = useRequireAuth(["SELLER", "MASTER"]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["seller-timedeals"],
     queryFn: async () => {
-      const res = await api.get("/api/v1/timedeals?size=100&sort=createdAt,desc");
+      const res = await api.get("/api/v1/timedeals/seller/me?size=100&sort=createdAt,desc");
       return res.data;
     },
-    enabled: !!user && (user.role === "SELLER" || user.role === "MASTER"),
+    enabled: !!user,
   });
 
   if (!user) return null;
 
-  const deals = data?.content ?? data?.data?.content ?? [];
+  const deals: TimeDealSummary[] = data?.content ?? data?.data?.content ?? [];
 
   return (
     <div>
@@ -76,10 +69,10 @@ export default function SellerTimeDealsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {deals.map((deal: any) => {
+              {deals.map((deal) => {
                 const s = STATUS_DOT[deal.status] ?? { label: deal.status, dot: "bg-zinc-300" };
                 return (
-                  <tr key={deal.timeDealId ?? deal.id} className="hover:bg-gray-50 transition-colors">
+                  <tr key={deal.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-5 py-3 font-medium">{deal.title}</td>
                     <td className="px-5 py-3 font-semibold tabular-nums">
                       {deal.price?.toLocaleString()}원
@@ -99,7 +92,7 @@ export default function SellerTimeDealsPage() {
                     <td className="px-5 py-3">
                       {deal.status === "SCHEDULED" && (
                         <Link
-                          href={`/seller/timedeals/${deal.timeDealId ?? deal.id}/edit`}
+                          href={`/seller/timedeals/${deal.id}/edit`}
                           className="text-xs px-3 py-1.5 border border-gray-300 text-zinc-600 hover:border-gray-900 hover:text-gray-900 transition-colors"
                         >
                           수정

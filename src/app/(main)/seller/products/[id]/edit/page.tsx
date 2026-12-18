@@ -5,9 +5,10 @@ import { useRouter, useParams } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useQuery } from "@tanstack/react-query";
-import { useAuthStore } from "@/store/authStore";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
 import ImageUploader from "@/components/common/ImageUploader";
 
 const CATEGORIES = ["CLOTHES", "SHOES", "BAG", "HEADWEAR", "ACCESSORY", "UNDERWEAR"] as const;
@@ -20,7 +21,7 @@ const schema = z.object({
   companyName: z.string().min(1, "회사명을 입력해주세요"),
   productName: z.string().min(1, "상품명을 입력해주세요"),
   description: z.string().min(1, "상품 설명을 입력해주세요"),
-  price: z.number().min(0, "가격을 입력해주세요"),
+  price: z.number({ error: "가격을 입력해주세요" }).min(0, "가격은 0원 이상이어야 합니다"),
   category: z.enum(CATEGORIES),
   imageUrl: z.string().optional(),
 });
@@ -32,13 +33,9 @@ const labelCls = "block text-xs font-semibold text-zinc-500 uppercase tracking-w
 
 export default function EditProductPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { id } = useParams<{ id: string }>();
-  const user = useAuthStore((s) => s.user);
-
-  useEffect(() => {
-    if (!user) { router.replace("/login"); return; }
-    if (user.role !== "SELLER" && user.role !== "MASTER") router.replace("/timedeals");
-  }, [user, router]);
+  const user = useRequireAuth(["SELLER", "MASTER"]);
 
   const { data: product, isLoading } = useQuery({
     queryKey: ["product", id],
@@ -46,7 +43,7 @@ export default function EditProductPage() {
       const res = await api.get(`/api/v1/products/${id}`);
       return res.data;
     },
-    enabled: !!id,
+    enabled: !!id && !!user,
   });
 
   const {
@@ -75,9 +72,11 @@ export default function EditProductPage() {
   const onSubmit = async (data: FormData) => {
     try {
       await api.patch(`/api/v1/products/${id}`, data);
+      queryClient.invalidateQueries({ queryKey: ["seller-products"] });
+      queryClient.invalidateQueries({ queryKey: ["product", id] });
       router.push("/seller/products");
-    } catch {
-      setError("root", { message: "상품 수정에 실패했습니다. 다시 시도해주세요." });
+    } catch (e) {
+      setError("root", { message: getErrorMessage(e, "상품 수정에 실패했습니다. 입력값을 확인해주세요.") });
     }
   };
 

@@ -3,10 +3,13 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import { useToast } from "@/components/ui/Toast";
+import type { OrderDetail } from "@/types";
 
 const STATUS_LABEL: Record<string, string> = {
-  PENDING: "주문접수", PENDING_PAYMENT: "결제대기", PAID: "결제완료",
+  PENDING: "결제대기", PAID: "결제완료",
   PURCHASE_CONFIRMED: "구매확정", CANCELLED: "취소됨", REFUNDED: "환불됨",
 };
 
@@ -16,24 +19,29 @@ export default function OrderDetailPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const { data: res, isLoading } = useQuery({
+  const user = useRequireAuth();
+
+  const { data: order, isLoading } = useQuery({
     queryKey: ["order", id],
     queryFn: async () => {
-      const r = await api.get(`/api/v1/orders/${id}`);
-      return r.data;
+      const r = await api.get<{ data: OrderDetail }>(`/api/v1/orders/${id}`);
+      return r.data.data;
     },
+    enabled: !!user,
+    // 결제 직후에는 결제 완료가 조금 늦게 반영되므로 결제 대기인 동안 다시 확인한다
+    refetchInterval: (query) =>
+      query.state.data?.orderStatus === "PENDING" ? 3_000 : false,
   });
-
-  const order = res?.data;
 
   const cancelOrder = useMutation({
     mutationFn: () => api.post(`/api/v1/orders/${id}/cancel`, { reason: "사용자 취소" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["order", id] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["point-balance"] });
       toast("주문이 취소되었습니다", "success");
     },
-    onError: () => toast("주문 취소에 실패했습니다", "error"),
+    onError: (e) => toast(getErrorMessage(e, "주문 취소에 실패했습니다"), "error"),
   });
 
   const confirmPurchase = useMutation({
@@ -41,9 +49,10 @@ export default function OrderDetailPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["order", id] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["point-balance"] });
       toast("구매가 확정되었습니다", "success");
     },
-    onError: () => toast("구매 확정에 실패했습니다", "error"),
+    onError: (e) => toast(getErrorMessage(e, "구매 확정에 실패했습니다"), "error"),
   });
 
   const refundOrder = useMutation({
@@ -51,11 +60,13 @@ export default function OrderDetailPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["order", id] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
-      toast("환불이 요청되었습니다", "success");
+      queryClient.invalidateQueries({ queryKey: ["point-balance"] });
+      toast("환불되었습니다", "success");
     },
-    onError: () => toast("환불 요청에 실패했습니다", "error"),
+    onError: (e) => toast(getErrorMessage(e, "환불 요청에 실패했습니다"), "error"),
   });
 
+  if (!user) return null;
   if (isLoading) return <div className="max-w-2xl mx-auto h-64 bg-gray-100 animate-pulse" />;
   if (!order) return <div className="text-center py-20 text-zinc-400 text-sm">주문을 찾을 수 없습니다</div>;
 
@@ -76,11 +87,13 @@ export default function OrderDetailPage() {
         </div>
 
         <div className="px-6">
-          {order.orderItems?.map((item: any) => (
+          {order.orderItems?.map((item) => (
             <div key={item.orderItemId} className="flex justify-between items-start py-4 border-b border-gray-100 last:border-b-0">
               <div>
                 <p className="text-sm font-medium">{item.productName}</p>
-                <p className="text-xs text-zinc-400 mt-0.5">{item.quantity}개</p>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {item.optionName && `${item.optionName} · `}{item.quantity}개
+                </p>
               </div>
               <p className="text-sm font-semibold tabular-nums">{item.subtotal?.toLocaleString()}원</p>
             </div>
@@ -109,24 +122,26 @@ export default function OrderDetailPage() {
             <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">배송지</p>
             <p className="text-sm text-zinc-700">{order.shippingInfo.recipientName} · {order.shippingInfo.recipientPhone}</p>
             <p className="text-sm text-zinc-500">
-              {order.shippingInfo.addressBase ?? order.shippingInfo.address}
+              {order.shippingInfo.addressBase}
               {order.shippingInfo.addressDetail ? ` ${order.shippingInfo.addressDetail}` : ""}
             </p>
           </div>
         )}
 
-        {(order.orderStatus === "PENDING" || order.orderStatus === "PENDING_PAYMENT" || order.orderStatus === "PAID" || order.orderStatus === "PURCHASE_CONFIRMED") && (
+        {(order.orderStatus === "PENDING" || order.orderStatus === "PAID") && (
           <div className="flex gap-2 p-6 border-t border-gray-200">
-            {(order.orderStatus === "PENDING" || order.orderStatus === "PENDING_PAYMENT") && (
+            {order.orderStatus === "PENDING" && (
               <button
-                onClick={() => cancelOrder.mutate()}
+                onClick={() => {
+                  if (confirm("주문을 취소하시겠습니까?")) cancelOrder.mutate();
+                }}
                 disabled={cancelOrder.isPending}
                 className="flex-1 py-3 border border-gray-300 text-sm font-medium text-zinc-600 hover:border-gray-900 hover:text-gray-900 transition-colors disabled:opacity-40"
               >
                 {cancelOrder.isPending ? "취소 중..." : "주문 취소"}
               </button>
             )}
-            {order.orderStatus === "PENDING_PAYMENT" && (
+            {order.orderStatus === "PENDING" && (
               <button
                 onClick={() => router.push(`/payment/${order.orderId}`)}
                 className="flex-1 py-3 bg-gray-900 text-white text-sm font-semibold hover:bg-gray-700 transition-colors"
@@ -136,14 +151,16 @@ export default function OrderDetailPage() {
             )}
             {order.orderStatus === "PAID" && (
               <button
-                onClick={() => confirmPurchase.mutate()}
+                onClick={() => {
+                  if (confirm("구매를 확정하면 환불할 수 없습니다. 확정하시겠습니까?")) confirmPurchase.mutate();
+                }}
                 disabled={confirmPurchase.isPending}
                 className="flex-1 py-3 bg-gray-900 text-white text-sm font-semibold hover:bg-gray-700 transition-colors disabled:opacity-40"
               >
                 {confirmPurchase.isPending ? "처리 중..." : "구매 확정"}
               </button>
             )}
-            {order.orderStatus === "PURCHASE_CONFIRMED" && (
+            {order.orderStatus === "PAID" && (
               <button
                 onClick={() => {
                   if (confirm("환불을 요청하시겠습니까?")) refundOrder.mutate();

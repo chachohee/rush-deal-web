@@ -1,45 +1,52 @@
 "use client";
 
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
+import { useHydrated } from "@/hooks/useRequireAuth";
 import { useAuthStore } from "@/store/authStore";
 import { useCountdown } from "@/hooks/useCountdown";
 import { useToast } from "@/components/ui/Toast";
 import InterestToggle from "@/components/timedeal/InterestToggle";
+import type { ProductDetail, ShippingAddress, TimeDealDetail } from "@/types";
 
-interface ShippingAddress {
-  addressId: number;
-  recipientName: string;
-  recipientPhone: string;
-  zipCode: string;
-  addressBase: string;
-  addressDetail: string;
-  deliveryMessage: string | null;
-  isDefault: boolean;
+interface QueueStatus {
+  token: string;
+  rank: number | null;
+  status: "WAITING" | "ACTIVE" | string;
+}
+
+interface OrderSaga {
+  status: "RUNNING" | "WAITING" | "COMPLETED" | "FAILED" | "COMPENSATING" | "COMPENSATED";
+  orderId: string | null;
+  errorMessage: string | null;
 }
 
 export default function TimeDealDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const user = useAuthStore((s) => s.user);
+  const queryClient = useQueryClient();
+  const hydrated = useHydrated();
+  const storedUser = useAuthStore((s) => s.user);
+  const user = hydrated ? storedUser : null;
   const [queueToken, setQueueToken] = useState<string | null>(null);
-  const [step, setStep] = useState<"detail" | "queue" | "ordered">("detail");
+  const [sagaId, setSagaId] = useState<string | null>(null);
+  const [selectedStockId, setSelectedStockId] = useState("");
   const [pointInput, setPointInput] = useState("");
   const [quantity, setQuantity] = useState(1);
   const { toast } = useToast();
 
-  // TimeDealDetailResponse: { timeDeal: { id, timeDealInfo:{title,description}, price:{amount}, limitQuantity:{quantity}, period:{startAt,endAt}, status }, timeDealProdutResultList: [{id, productId, productOptionId, timeDealProductStatus}] }
   const { data: dealData, isLoading } = useQuery({
     queryKey: ["timedeal", id],
-    queryFn: async () => {
-      const res = await api.get(`/api/v1/timedeals/${id}`);
-      return res.data;
-    },
+    queryFn: async () => (await api.get<TimeDealDetail>(`/api/v1/timedeals/${id}`)).data,
+    // 시작·품절·남은 수량이 화면에 반영되도록 끝나기 전까지 주기적으로 다시 읽는다
+    refetchInterval: (query) =>
+      query.state.data && query.state.data.timeDeal.status !== "ENDED" ? 10_000 : false,
   });
 
-  const { data: addresses = [] } = useQuery<ShippingAddress[]>({
+  const { data: addresses } = useQuery<ShippingAddress[]>({
     queryKey: ["shipping-addresses"],
     queryFn: async () => {
       const res = await api.get("/api/v1/users/me/addresses");
@@ -51,39 +58,57 @@ export default function TimeDealDetailPage() {
   const { data: pointData } = useQuery({
     queryKey: ["point-balance"],
     queryFn: async () => {
-      const res = await api.get("/api/v1/points/balance");
+      const res = await api.get<{ balance: number }>("/api/v1/points/balance");
       return res.data;
     },
     enabled: !!user,
   });
 
-  // 중첩 구조에서 필드 추출
   const timeDeal = dealData?.timeDeal;
-  const productList: any[] = dealData?.timeDealProdutResultList ?? [];
-  const firstProduct = productList[0];
+  const dealProducts = dealData?.timeDealProdutResultList ?? [];
+  const productId = dealProducts[0]?.productId ?? "";
 
-  const title: string = timeDeal?.timeDealInfo?.title ?? "";
-  const description: string = timeDeal?.timeDealInfo?.description ?? "";
-  const discountPrice: number = timeDeal?.price?.amount ?? 0;
-  const limitQty: number = timeDeal?.limitQuantity?.quantity ?? 1;
-  const endAt: string = timeDeal?.period?.endAt ?? new Date(Date.now() + 86400000).toISOString();
-  const startAt: string = timeDeal?.period?.startAt ?? "";
-  const status: string = timeDeal?.status ?? "";
-  const imageUrl: string | null = timeDeal?.imageUrl ?? null;
+  const { data: product } = useQuery({
+    queryKey: ["product", productId],
+    queryFn: async () => (await api.get<ProductDetail>(`/api/v1/products/${productId}`)).data,
+    enabled: !!user && !!productId,
+  });
 
-  // 큐 진입 및 주문 생성에 필요한 ID
-  const productId: string = firstProduct?.productId?.toString() ?? "";
-  const timeDealStockId: string = firstProduct?.id?.toString() ?? "";
+  const title = timeDeal?.timeDealInfo.title ?? "";
+  const description = timeDeal?.timeDealInfo.description ?? "";
+  const discountPrice = timeDeal?.price.amount ?? 0;
+  const limitQty = timeDeal?.limitQuantity?.quantity ?? null;
+  const endAt = timeDeal?.period.endAt ?? "";
+  const startAt = timeDeal?.period.startAt ?? "";
+  const status = timeDeal?.status ?? "";
+  const imageUrl = timeDeal?.imageUrl ?? null;
 
   const isActive = status === "IN_PROGRESS";
   const isSoldOut = status === "SOLD_OUT";
+  // 대기열과 주문은 일반 회원만 이용할 수 있다
+  const canBuy = !user || user.role === "USER";
 
-  const pointBalance: number = pointData?.balance ?? pointData?.data?.balance ?? 0;
-  const defaultAddress = addresses.find((a) => a.isDefault) ?? addresses[0] ?? null;
+  const options = dealProducts.map((p, i) => {
+    const option = product?.productOptionsResult.find((o) => o.optionId === p.productOptionId);
+    return {
+      stockId: p.stockId,
+      available: p.stockId ? p.availableStock : 0,
+      label: option ? `${option.size} / ${option.color}` : `옵션 ${i + 1}`,
+    };
+  });
+  const selected =
+    options.find((o) => o.stockId && o.stockId === selectedStockId && o.available > 0) ??
+    options.find((o) => o.available > 0) ??
+    null;
+  const maxQuantity = Math.max(1, Math.min(limitQty ?? Infinity, selected?.available ?? 1));
+  const orderQuantity = Math.min(quantity, maxQuantity);
+
+  const pointBalance = pointData?.balance ?? 0;
+  const defaultAddress = addresses?.find((a) => a.isDefault) ?? addresses?.[0] ?? null;
 
   const countdown = useCountdown(endAt);
 
-  const totalPrice: number = discountPrice * quantity;
+  const totalPrice = discountPrice * orderQuantity;
   const pointUsed = Math.min(
     Math.max(0, parseInt(pointInput || "0", 10) || 0),
     pointBalance,
@@ -93,71 +118,81 @@ export default function TimeDealDetailPage() {
 
   const enterQueue = useMutation({
     mutationFn: async () => {
-      const res = await api.post("/api/v1/queues/enter", { productId });
-      return res.data;
+      const res = await api.post<{ data: QueueStatus }>("/api/v1/queues/enter", { productId });
+      return res.data.data;
     },
     onSuccess: (data) => {
-      // 응답: { success, data: { token, productId, rank, status, enteredAt, message } }
-      const token = data?.data?.token ?? data?.token;
-      setQueueToken(token);
-      setStep("queue");
+      setQueueToken(data.token);
       toast("대기열에 진입했습니다", "success");
     },
-    onError: () => toast("대기열 진입에 실패했습니다", "error"),
+    onError: (e) => toast(getErrorMessage(e, "대기열 진입에 실패했습니다"), "error"),
   });
 
-  // 3초마다 순위 자동 조회
-  const { data: rankData } = useQuery({
+  // 3초마다 순위를 조회한다. 입장한 뒤에도 자리가 만료되는지 보려고 간격을 늘려 계속 확인한다.
+  const { data: queue, error: queueError } = useQuery({
     queryKey: ["queue-rank", id, queueToken],
     queryFn: async () => {
-      const res = await api.get(`/api/v1/queues/rank?productId=${productId}`, {
-        headers: { "X-Queue-Token": queueToken },
-      });
-      return res.data;
+      const res = await api.get<{ data: QueueStatus }>(
+        `/api/v1/queues/rank?productId=${productId}`,
+        { headers: { "X-Queue-Token": queueToken } }
+      );
+      return res.data.data;
     },
-    enabled: step === "queue" && !!queueToken && !!productId,
+    enabled: !!queueToken && !!productId && !sagaId,
     refetchInterval: (query) => {
-      if (query.state.data?.data?.status === "ACTIVE") return false;
-      return 3000;
+      if (query.state.status === "error") return false;
+      return query.state.data?.status === "ACTIVE" ? 15_000 : 3_000;
     },
   });
 
   const createOrder = useMutation({
     mutationFn: async () => {
-      const res = await api.post(
+      if (!selected?.stockId || !defaultAddress) throw new Error("not ready");
+      const res = await api.post<{ data: { sagaId: string } }>(
         "/api/v1/orders",
         {
           timeDealId: id,
           productId,
-          orderItems: [{ timeDealStockId, quantity }],
+          orderItems: [{ timeDealStockId: selected.stockId, quantity: orderQuantity }],
           pointUsed,
-          shippingInfo: defaultAddress
-            ? {
-                recipientName: defaultAddress.recipientName,
-                recipientPhone: defaultAddress.recipientPhone,
-                zipCode: defaultAddress.zipCode,
-                addressBase: defaultAddress.addressBase,
-                addressDetail: defaultAddress.addressDetail,
-                deliveryMessage: defaultAddress.deliveryMessage ?? "",
-              }
-            : {
-                recipientName: user?.name ?? "",
-                recipientPhone: "01000000000",
-                zipCode: "00000",
-                addressBase: "주소 미등록",
-                addressDetail: "마이페이지에서 배송지를 등록해주세요",
-                deliveryMessage: "",
-              },
+          shippingInfo: {
+            recipientName: defaultAddress.recipientName,
+            recipientPhone: defaultAddress.recipientPhone,
+            zipCode: defaultAddress.zipCode,
+            addressBase: defaultAddress.addressBase,
+            addressDetail: defaultAddress.addressDetail,
+            deliveryMessage: defaultAddress.deliveryMessage ?? "",
+          },
         },
         { headers: { "X-Queue-Token": queueToken } }
       );
-      return res.data;
+      return res.data.data;
     },
-    onSuccess: () => {
-      setStep("ordered");
-    },
-    onError: () => toast("주문 생성에 실패했습니다", "error"),
+    onSuccess: (data) => setSagaId(data.sagaId),
+    onError: (e) => toast(getErrorMessage(e, "주문 생성에 실패했습니다"), "error"),
   });
+
+  // 주문은 접수된 뒤 서버에서 이어서 처리된다. 끝날 때까지 결과를 확인한다.
+  const { data: saga } = useQuery({
+    queryKey: ["order-saga", sagaId],
+    queryFn: async () =>
+      (await api.get<{ data: OrderSaga }>(`/api/v1/orders/saga/${sagaId}`)).data.data,
+    enabled: !!sagaId,
+    refetchInterval: (query) => {
+      const s = query.state.data?.status;
+      return s === "COMPLETED" || s === "FAILED" || s === "COMPENSATED" ? false : 1_000;
+    },
+  });
+  const orderFailed = !!saga && ["FAILED", "COMPENSATING", "COMPENSATED"].includes(saga.status);
+
+  const step = sagaId ? "ordered" : queueToken && !queueError ? "queue" : "detail";
+
+  const restart = () => {
+    setSagaId(null);
+    setQueueToken(null);
+    queryClient.invalidateQueries({ queryKey: ["timedeal", id] });
+    queryClient.invalidateQueries({ queryKey: ["point-balance"] });
+  };
 
   if (isLoading) {
     return (
@@ -171,7 +206,7 @@ export default function TimeDealDetailPage() {
   if (!timeDeal) return <div className="text-center py-20 text-zinc-400 text-sm">타임딜을 찾을 수 없습니다</div>;
 
   const pad = (n: number) => String(n).padStart(2, "0");
-  const canOrder = rankData?.data?.status === "ACTIVE";
+  const canOrder = queue?.status === "ACTIVE";
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -223,22 +258,34 @@ export default function TimeDealDetailPage() {
               {discountPrice.toLocaleString()}
               <span className="text-lg font-normal text-zinc-400 ml-0.5">원</span>
             </span>
-            <span className="text-xs text-zinc-400">1인 최대 {limitQty}개</span>
+            <span className="text-xs text-zinc-400">{limitQty ? `1인 최대 ${limitQty}개` : "구매 수량 제한 없음"}</span>
           </div>
 
           <div className="pt-6 flex flex-col gap-3">
             {/* 배송지 없음 경고 */}
-            {step === "detail" && isActive && !isSoldOut && !defaultAddress && user && (
+            {step !== "ordered" && isActive && canBuy && addresses?.length === 0 && (
               <div className="px-4 py-3 border-l-2 border-amber-400 bg-amber-50 text-xs text-amber-700 flex items-center justify-between">
-                <span>기본 배송지가 없습니다</span>
+                <span>배송지를 등록해야 주문할 수 있습니다</span>
                 <button onClick={() => router.push("/mypage")} className="font-semibold underline">
                   등록하기
                 </button>
               </div>
             )}
 
+            {queueError && (
+              <p className="px-4 py-3 border border-red-200 bg-red-50 text-xs text-red-600">
+                {getErrorMessage(queueError, "대기열 정보를 확인하지 못했습니다")} 다시 진입해주세요.
+              </p>
+            )}
+
+            {isActive && !canBuy && (
+              <p className="py-3 text-center text-xs text-zinc-400 bg-gray-50">
+                일반 회원만 주문할 수 있습니다
+              </p>
+            )}
+
             {/* 대기열 진입 버튼 */}
-            {step === "detail" && isActive && !isSoldOut && (
+            {step === "detail" && isActive && canBuy && (
               <button
                 onClick={() => {
                   if (!user) { router.push("/login"); return; }
@@ -258,11 +305,11 @@ export default function TimeDealDetailPage() {
                 <div className="border border-gray-200 p-4 text-center">
                   {canOrder ? (
                     <p className="font-bold text-blue-600 text-sm">활성화 — 지금 바로 주문 가능합니다</p>
-                  ) : rankData?.data?.rank != null ? (
+                  ) : queue?.rank != null ? (
                     <>
                       <p className="text-xs text-zinc-400 mb-1">현재 대기 순위</p>
                       <p className="text-2xl font-bold text-gray-900">
-                        <span className="text-blue-600">{rankData.data.rank}</span>
+                        <span className="text-blue-600">{queue.rank}</span>
                         <span className="text-sm font-normal text-zinc-400 ml-1">번</span>
                       </p>
                       <p className="text-xs text-zinc-400 mt-1">순위는 자동으로 업데이트됩니다</p>
@@ -283,19 +330,40 @@ export default function TimeDealDetailPage() {
                 {/* 활성화 시 주문 섹션 */}
                 {canOrder && (
                   <>
+                    {/* 옵션 선택 */}
+                    <div className="border border-gray-200 p-4 flex items-center justify-between gap-4">
+                      <label htmlFor="option" className="text-sm font-medium shrink-0">옵션</label>
+                      <select
+                        id="option"
+                        value={selected?.stockId ?? ""}
+                        onChange={(e) => {
+                          setSelectedStockId(e.target.value);
+                          setQuantity(1);
+                        }}
+                        className="min-w-0 border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-gray-900 transition-colors"
+                      >
+                        {!selected && <option value="">구매할 수 있는 옵션이 없습니다</option>}
+                        {options.map((o, i) => (
+                          <option key={o.stockId ?? i} value={o.stockId ?? ""} disabled={o.available <= 0}>
+                            {o.label} {o.available > 0 ? `(${o.available}개 남음)` : "(품절)"}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     {/* 수량 선택 */}
                     <div className="border border-gray-200 p-4 flex items-center justify-between">
                       <span className="text-sm font-medium">수량</span>
                       <div className="flex items-center gap-3">
                         <button
-                          onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                          onClick={() => setQuantity(Math.max(1, orderQuantity - 1))}
                           className="w-8 h-8 border border-gray-300 flex items-center justify-center hover:border-gray-900 transition-colors text-lg leading-none"
                         >
                           −
                         </button>
-                        <span className="w-6 text-center text-sm font-bold tabular-nums">{quantity}</span>
+                        <span className="w-6 text-center text-sm font-bold tabular-nums">{orderQuantity}</span>
                         <button
-                          onClick={() => setQuantity((q) => Math.min(limitQty, q + 1))}
+                          onClick={() => setQuantity(Math.min(maxQuantity, orderQuantity + 1))}
                           className="w-8 h-8 border border-gray-300 flex items-center justify-center hover:border-gray-900 transition-colors text-lg leading-none"
                         >
                           +
@@ -340,29 +408,53 @@ export default function TimeDealDetailPage() {
                     {/* 주문 버튼 */}
                     <button
                       onClick={() => createOrder.mutate()}
-                      disabled={createOrder.isPending || !timeDealStockId}
+                      disabled={createOrder.isPending || !selected || !defaultAddress}
                       className="w-full py-3.5 bg-gray-900 text-white text-sm font-semibold hover:bg-gray-700 transition-colors disabled:opacity-40"
                     >
                       {createOrder.isPending
                         ? "처리 중..."
-                        : `${finalAmount.toLocaleString()}원 주문 (${quantity}개)`}
+                        : `${finalAmount.toLocaleString()}원 주문 (${orderQuantity}개)`}
                     </button>
                   </>
                 )}
               </div>
             )}
 
-            {/* 주문 접수 완료 */}
+            {/* 주문 처리 결과 */}
             {step === "ordered" && (
               <div className="flex flex-col gap-3 text-center py-4">
-                <p className="text-sm font-semibold text-gray-900">주문이 접수되었습니다</p>
-                <p className="text-xs text-zinc-400">처리 완료까지 잠시 시간이 걸릴 수 있습니다.</p>
-                <button
-                  onClick={() => router.push("/orders")}
-                  className="w-full py-3.5 bg-gray-900 text-white text-sm font-semibold hover:bg-gray-700 transition-colors"
-                >
-                  주문 내역 보기
-                </button>
+                {orderFailed ? (
+                  <>
+                    <p className="text-sm font-semibold text-red-600">주문하지 못했습니다</p>
+                    <p className="text-xs text-zinc-500">
+                      {saga?.errorMessage ?? "잠시 후 다시 시도해주세요."}
+                    </p>
+                    <button
+                      onClick={restart}
+                      className="w-full py-3.5 bg-gray-900 text-white text-sm font-semibold hover:bg-gray-700 transition-colors"
+                    >
+                      다시 시도하기
+                    </button>
+                  </>
+                ) : saga?.status === "COMPLETED" ? (
+                  <>
+                    <p className="text-sm font-semibold text-gray-900">주문이 접수되었습니다</p>
+                    <p className="text-xs text-zinc-400">
+                      결제를 마쳐야 주문이 확정됩니다. 시간 안에 결제하지 않으면 자동으로 취소됩니다.
+                    </p>
+                    <button
+                      onClick={() => router.push(`/payment/${saga.orderId}`)}
+                      className="w-full py-3.5 bg-gray-900 text-white text-sm font-semibold hover:bg-gray-700 transition-colors"
+                    >
+                      결제하러 가기
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-semibold text-gray-900">주문을 처리하고 있습니다</p>
+                    <p className="text-xs text-zinc-400">재고를 확인하는 중입니다. 잠시만 기다려주세요.</p>
+                  </>
+                )}
               </div>
             )}
 

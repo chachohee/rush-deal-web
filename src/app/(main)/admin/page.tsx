@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useMemo } from "react";
 import Link from "next/link";
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useAuthStore } from "@/store/authStore";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
+import { useToast } from "@/components/ui/Toast";
 
 type Tab = "users" | "timedeals" | "queue-policies" | "products" | "audit-logs";
 
@@ -68,9 +69,8 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
 }
 
 export default function AdminPage() {
-  const router = useRouter();
-  const user = useAuthStore((s) => s.user);
-  const [mounted, setMounted] = useState(false);
+  const user = useRequireAuth(["MASTER"]);
+  const { toast } = useToast();
   const [tab, setTab] = useState<Tab>("users");
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -92,14 +92,6 @@ export default function AdminPage() {
   const [policyEditForm, setPolicyEditForm] = useState<any>(null);
   const [policyEditError, setPolicyEditError] = useState("");
   const [userRoleEdit, setUserRoleEdit] = useState("");
-
-  useEffect(() => { setMounted(true); }, []);
-
-  useEffect(() => {
-    if (!mounted) return;
-    if (!user) { router.replace("/login"); return; }
-    if (user.role !== "MASTER") router.replace("/timedeals");
-  }, [user, router, mounted]);
 
   // 탭 변경 시 패널 닫기
   function switchTab(t: Tab) {
@@ -132,37 +124,38 @@ export default function AdminPage() {
     setApplied({ q: "", field: "", from: "", to: "", action: "" });
   }
 
-  // 패널에 유저가 선택되면 역할 초기화
-  useEffect(() => {
-    if (panel?.type === "users") setUserRoleEdit(panel.data.role ?? "USER");
-  }, [panel]);
+  // 유저를 고르면 역할 선택 값을, 정책을 고르면 수정 폼을 그 값으로 채운다
+  function openUserPanel(u: any) {
+    setUserRoleEdit(u.role ?? "USER");
+    setPanel({ type: "users", data: u });
+  }
 
-  // 패널에 정책이 선택되면 수정 폼 초기화
-  useEffect(() => {
-    if (panel?.type === "queue-policies") {
-      const p = panel.data;
-      setPolicyEditForm({
-        timeDealName: p.timeDealName ?? "",
-        status: p.status ?? "RUNNING",
-        startTime: p.startTime ? toLocalDatetimeValue(p.startTime) : "",
-        endTime: p.endTime ? toLocalDatetimeValue(p.endTime) : "",
-        maxCapacity: p.maxCapacity ?? 100,
-        limitSize: p.limitSize ?? 10,
-        queueGap: p.queueGap ?? 5,
-        ttl: p.ttl ?? 300,
-      });
-      setPolicyEditError("");
-    }
-  }, [panel]);
+  function openPolicyPanel(p: any) {
+    setPolicyEditForm({
+      timeDealName: p.timeDealName ?? "",
+      status: p.status ?? "RUNNING",
+      startTime: p.startTime ? toLocalDatetimeValue(p.startTime) : "",
+      endTime: p.endTime ? toLocalDatetimeValue(p.endTime) : "",
+      maxCapacity: p.maxCapacity ?? 100,
+      limitSize: p.limitSize ?? 10,
+      queueGap: p.queueGap ?? 5,
+      ttl: p.ttl ?? 300,
+    });
+    setPolicyEditError("");
+    setPanel({ type: "queue-policies", data: p });
+  }
 
   // 유저 계정 관리 뮤테이션
   const changeRole = useMutation({
     mutationFn: ({ id, role }: { id: number; role: string }) =>
       api.patch(`/api/v1/users/${id}/role?role=${role}`),
-    onSuccess: () => {
+    onSuccess: (_res, { role }) => {
       queryClient.invalidateQueries({ queryKey: ["admin-users"] });
       queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+      setPanel((p) => p ? { ...p, data: { ...p.data, role } } : null);
+      toast("역할을 변경했습니다", "success");
     },
+    onError: (e) => toast(getErrorMessage(e, "역할을 바꾸지 못했습니다"), "error"),
   });
   const blockUser = useMutation({
     mutationFn: (id: number) => api.patch(`/api/v1/users/${id}/block`),
@@ -171,6 +164,7 @@ export default function AdminPage() {
       queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
       setPanel((p) => p ? { ...p, data: { ...p.data, isBlocked: true } } : null);
     },
+    onError: (e) => toast(getErrorMessage(e, "계정을 정지하지 못했습니다"), "error"),
   });
   const unblockUser = useMutation({
     mutationFn: (id: number) => api.patch(`/api/v1/users/${id}/unblock`),
@@ -179,6 +173,7 @@ export default function AdminPage() {
       queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
       setPanel((p) => p ? { ...p, data: { ...p.data, isBlocked: false } } : null);
     },
+    onError: (e) => toast(getErrorMessage(e, "정지를 해제하지 못했습니다"), "error"),
   });
   const deleteUser = useMutation({
     mutationFn: (id: number) => api.delete(`/api/v1/users/${id}`),
@@ -187,16 +182,17 @@ export default function AdminPage() {
       queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
       setPanel(null);
     },
+    onError: (e) => toast(getErrorMessage(e, "계정을 삭제하지 못했습니다"), "error"),
   });
 
   // 상품 관리 쿼리 및 뮤테이션
   const { data: productsData, isLoading: productsLoading } = useQuery({
     queryKey: ["admin-products"],
     queryFn: async () => {
-      const res = await api.get("/api/v1/products?size=100&sort=createdAt,desc");
+      const res = await api.get("/api/v1/products/admin/all?size=100&sort=createdAt,desc");
       return res.data;
     },
-    enabled: tab === "products" && user?.role === "MASTER",
+    enabled: tab === "products" && !!user,
   });
 
   const { data: auditData, isLoading: auditLoading } = useQuery({
@@ -207,19 +203,22 @@ export default function AdminPage() {
       const res = await api.get(`/api/v1/users/audit-logs?${params}`);
       return res.data;
     },
-    enabled: tab === "audit-logs" && user?.role === "MASTER",
+    enabled: tab === "audit-logs" && !!user,
   });
   const disableProduct = useMutation({
     mutationFn: (id: string) => api.post(`/api/v1/products/${id}/disable`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin-products"] }),
+    onError: (e) => toast(getErrorMessage(e, "비활성화하지 못했습니다"), "error"),
   });
   const enableProduct = useMutation({
     mutationFn: (id: string) => api.post(`/api/v1/products/${id}/enable`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin-products"] }),
+    onError: (e) => toast(getErrorMessage(e, "활성화하지 못했습니다"), "error"),
   });
   const deleteProduct = useMutation({
     mutationFn: (id: string) => api.delete(`/api/v1/products/${id}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin-products"] }),
+    onError: (e) => toast(getErrorMessage(e, "상품을 삭제하지 못했습니다"), "error"),
   });
 
   const { data: usersData, isLoading: usersLoading } = useQuery({
@@ -228,7 +227,7 @@ export default function AdminPage() {
       const res = await api.get("/api/v1/users/all");
       return res.data as { userId: number; email: string; name: string; role: string }[];
     },
-    enabled: tab === "users" && user?.role === "MASTER",
+    enabled: tab === "users" && !!user,
   });
 
   const { data: dealData, isLoading: dealsLoading } = useQuery({
@@ -237,7 +236,7 @@ export default function AdminPage() {
       const res = await api.get("/api/v1/timedeals/admin/all?size=50&sort=createdAt,desc");
       return res.data;
     },
-    enabled: tab === "timedeals" && user?.role === "MASTER",
+    enabled: tab === "timedeals" && !!user,
   });
 
   const forceEnd = useMutation({
@@ -248,6 +247,7 @@ export default function AdminPage() {
       queryClient.invalidateQueries({ queryKey: ["admin-queue-policies"] });
       setPanel(null);
     },
+    onError: (e) => toast(getErrorMessage(e, "강제 종료하지 못했습니다"), "error"),
   });
 
   const { data: policyData, isLoading: policiesLoading } = useQuery({
@@ -256,7 +256,7 @@ export default function AdminPage() {
       const res = await api.get("/api/v1/queue/policies?size=50");
       return res.data;
     },
-    enabled: tab === "queue-policies" && user?.role === "MASTER",
+    enabled: tab === "queue-policies" && !!user,
   });
 
   const { data: allDealsData } = useQuery({
@@ -265,7 +265,7 @@ export default function AdminPage() {
       const res = await api.get("/api/v1/timedeals?size=100&sort=createdAt,desc");
       return res.data;
     },
-    enabled: tab === "queue-policies" && user?.role === "MASTER",
+    enabled: tab === "queue-policies" && !!user,
   });
 
   const { data: selectedDealDetail } = useQuery({
@@ -314,15 +314,20 @@ export default function AdminPage() {
     return map;
   }, [panelProductIds, panelProductQueries]);
 
-  useEffect(() => {
-    if (!selectedDealDetail) return;
-    const td = selectedDealDetail.timeDeal;
-    const productId = selectedDealDetail.timeDealProdutResultList?.[0]?.productId ?? "";
+  // 고른 타임딜의 정보가 도착하면 정책 생성 폼을 채운다
+  const [filledDetail, setFilledDetail] = useState<any>(undefined);
+  if (selectedDealDetail !== filledDetail) {
+    setFilledDetail(selectedDealDetail);
+    if (selectedDealDetail) fillPolicyForm(selectedDealDetail);
+  }
+
+  function fillPolicyForm(detail: any) {
+    const td = detail.timeDeal;
+    const productId = detail.timeDealProdutResultList?.[0]?.productId ?? "";
     const title = td?.timeDealInfo?.title ?? "";
     const startAt = td?.period?.startAt;
     const endAt = td?.period?.endAt;
     const tdStatus: string = td?.status ?? "";
-    const policyStatus = tdStatus === "IN_PROGRESS" ? "RUNNING" : "PAUSED";
 
     setSelectedTimeDealStatus(tdStatus);
     setForm((f) => ({
@@ -331,9 +336,11 @@ export default function AdminPage() {
       dealName: title,
       startTime: startAt ? toLocalDatetimeValue(startAt) : f.startTime,
       endTime: endAt ? toLocalDatetimeValue(endAt) : f.endTime,
-      status: policyStatus,
+      // 시작 전에는 시작 시각까지 아무도 입장시키지 않으므로 예정된 타임딜도 RUNNING 으로 만든다.
+      // PAUSED 로 만들면 타임딜이 시작돼도 입장이 열리지 않는다.
+      status: "RUNNING",
     }));
-  }, [selectedDealDetail]);
+  }
 
   const deletePolicy = useMutation({
     mutationFn: (id: string) => api.delete(`/api/v1/queue/policies/${id}`),
@@ -341,6 +348,7 @@ export default function AdminPage() {
       queryClient.invalidateQueries({ queryKey: ["admin-queue-policies"] });
       setPanel(null);
     },
+    onError: (e) => toast(getErrorMessage(e, "정책을 삭제하지 못했습니다"), "error"),
   });
 
   const updatePolicy = useMutation({
@@ -350,7 +358,7 @@ export default function AdminPage() {
       queryClient.invalidateQueries({ queryKey: ["admin-queue-policies"] });
       setPanel(null);
     },
-    onError: () => setPolicyEditError("정책 수정에 실패했습니다."),
+    onError: (e) => setPolicyEditError(getErrorMessage(e, "정책 수정에 실패했습니다.")),
   });
 
   const createPolicy = useMutation({
@@ -366,11 +374,20 @@ export default function AdminPage() {
         queueGap: Number(form.queueGap),
         ttl: Number(form.ttl),
       });
-      if (selectedTimeDealId && selectedTimeDealStatus === "SCHEDULED") {
-        await api.patch(`/api/v1/timedeals/${selectedTimeDealId}`, {
-          startAt: new Date(form.startTime).toISOString(),
-          endAt: new Date(form.endTime).toISOString(),
-        });
+      // 정책에서 시간을 바꿨으면 타임딜 시간도 맞춘다
+      const period = selectedDealDetail?.timeDeal?.period;
+      const startChanged = period && form.startTime !== toLocalDatetimeValue(period.startAt);
+      const endChanged = period && form.endTime !== toLocalDatetimeValue(period.endAt);
+      if (selectedTimeDealStatus === "SCHEDULED" && (startChanged || endChanged)) {
+        try {
+          await api.patch(`/api/v1/timedeals/${selectedTimeDealId}`, {
+            ...(startChanged && { startAt: new Date(form.startTime).toISOString() }),
+            ...(endChanged && { endAt: new Date(form.endTime).toISOString() }),
+          });
+        } catch (e) {
+          // 정책은 이미 만들어졌으므로 생성 실패로 처리하지 않는다
+          toast(`정책은 만들었지만 타임딜 시간은 바꾸지 못했습니다: ${getErrorMessage(e, "서버 오류")}`, "error");
+        }
       }
     },
     onSuccess: () => {
@@ -382,17 +399,11 @@ export default function AdminPage() {
       setSelectedTimeDealStatus("");
       setFormError("");
     },
-    onError: (err: any) => {
-      const code = err?.response?.data?.data?.code ?? err?.response?.data?.code;
-      if (code === "POLICY_ALREADY_EXISTS") {
-        setFormError("이 상품에 대한 대기열 정책이 이미 존재합니다.");
-      } else {
-        setFormError("정책 생성에 실패했습니다. 입력값을 확인해주세요.");
-      }
-    },
+    onError: (e) =>
+      setFormError(getErrorMessage(e, "정책 생성에 실패했습니다. 입력값을 확인해주세요.")),
   });
 
-  if (!mounted || !user || user.role !== "MASTER") return null;
+  if (!user) return null;
 
   const deals = dealData?.content ?? dealData?.data?.content ?? [];
   const allDeals = allDealsData?.content ?? allDealsData?.data?.content ?? [];
@@ -633,7 +644,7 @@ export default function AdminPage() {
                   return (
                     <tr
                       key={u.userId}
-                      onClick={() => setPanel({ type: "users", data: u })}
+                      onClick={() => openUserPanel(u)}
                       className={`cursor-pointer transition-colors ${isSelected ? "bg-gray-50" : "hover:bg-gray-50"}`}
                     >
                       <td className="px-5 py-3 text-zinc-400 tabular-nums">{u.userId}</td>
@@ -864,7 +875,7 @@ export default function AdminPage() {
                       return (
                         <tr
                           key={p.policyId}
-                          onClick={() => setPanel({ type: "queue-policies", data: p })}
+                          onClick={() => openPolicyPanel(p)}
                           className={`cursor-pointer transition-colors ${isSelected ? "bg-gray-50" : "hover:bg-gray-50"}`}
                         >
                           <td className="px-5 py-3 font-medium">{p.timeDealName}</td>
@@ -930,7 +941,7 @@ export default function AdminPage() {
                       <td className="px-5 py-3">
                         <div className="flex gap-2">
                           <Link href={`/seller/products/${p.productId}/edit`} className="text-xs px-3 py-1.5 border border-gray-300 text-zinc-600 hover:border-gray-900 hover:text-gray-900 transition-colors">수정</Link>
-                          {p.status === "DISABLED" ? (
+                          {!p.isActive ? (
                             <button onClick={() => enableProduct.mutate(p.productId)} disabled={enableProduct.isPending} className="text-xs px-3 py-1.5 border border-gray-300 text-blue-600 hover:border-blue-600 transition-colors disabled:opacity-40">활성화</button>
                           ) : (
                             <button onClick={() => disableProduct.mutate(p.productId)} disabled={disableProduct.isPending} className="text-xs px-3 py-1.5 border border-gray-300 text-zinc-600 hover:border-gray-900 transition-colors disabled:opacity-40">비활성화</button>

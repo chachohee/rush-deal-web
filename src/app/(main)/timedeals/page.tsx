@@ -5,6 +5,7 @@ import api from "@/lib/axios";
 import TimeDealCard from "@/components/timedeal/TimeDealCard";
 import { useAuthStore } from "@/store/authStore";
 import { useState } from "react";
+import type { TimeDealSummary } from "@/types";
 
 const STATUS_TABS = [
   { label: "전체",   value: "" },
@@ -53,7 +54,7 @@ export default function TimeDealsPage() {
     initialPageParam: 0,
   });
 
-  const deals: any[] = data?.pages.flatMap(
+  const deals: TimeDealSummary[] = data?.pages.flatMap(
     (p) => p?.content ?? p?.data?.content ?? []
   ) ?? [];
 
@@ -104,8 +105,8 @@ export default function TimeDealsPage() {
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-px bg-gray-200">
-            {deals.map((deal: any) => (
-              <TimeDealCard key={deal.timeDealId ?? deal.id} deal={deal} />
+            {deals.map((deal) => (
+              <TimeDealCard key={deal.id} deal={deal} />
             ))}
           </div>
 
