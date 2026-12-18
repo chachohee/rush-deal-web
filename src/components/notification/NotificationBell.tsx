@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Client } from "@stomp/stompjs";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/axios";
 import { useAuthStore } from "@/store/authStore";
@@ -28,12 +27,10 @@ function timeAgo(iso: string) {
 }
 
 export default function NotificationBell() {
-  const accessToken = useAuthStore((s) => s.accessToken);
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const stompRef = useRef<Client | null>(null);
 
   const { data: notifications = [] } = useQuery<Notification[]>({
     queryKey: ["notifications"],
@@ -69,29 +66,6 @@ export default function NotificationBell() {
       queryClient.invalidateQueries({ queryKey: ["notifications-unread"] });
     },
   });
-
-  useEffect(() => {
-    if (!user || !accessToken) return;
-    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
-    const wsBase = apiBase.replace(/^http/, "ws");
-    const client = new Client({
-      brokerURL: `${wsBase}/api/v1/notifications/ws`,
-      connectHeaders: { Authorization: `Bearer ${accessToken}` },
-      reconnectDelay: 5_000,
-      onConnect: () => {
-        client.subscribe("/user/queue/notifications", () => {
-          queryClient.invalidateQueries({ queryKey: ["notifications"] });
-          queryClient.invalidateQueries({ queryKey: ["notifications-unread"] });
-        });
-      },
-    });
-    client.activate();
-    stompRef.current = client;
-    return () => {
-      client.deactivate();
-      stompRef.current = null;
-    };
-  }, [user, accessToken, queryClient]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -160,7 +134,8 @@ export default function NotificationBell() {
                     <p className="text-[10px] text-zinc-400 mt-1.5">{timeAgo(n.createdAt)}</p>
                   </div>
                 );
-                return n.link ? (
+                // 우리 사이트 안의 경로만 링크로 만든다
+                return n.link && /^\/(?!\/)/.test(n.link) ? (
                   <Link key={n.id} href={n.link}>{content}</Link>
                 ) : (
                   <div key={n.id}>{content}</div>

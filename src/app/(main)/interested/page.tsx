@@ -1,19 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/axios";
-import { useAuthStore } from "@/store/authStore";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import TimeDealCard from "@/components/timedeal/TimeDealCard";
 
 export default function InterestedPage() {
-  const router = useRouter();
-  const user = useAuthStore((s) => s.user);
-
-  useEffect(() => {
-    if (!user) router.replace("/login");
-  }, [user, router]);
+  const user = useRequireAuth();
 
   const { data, isLoading } = useQuery({
     queryKey: ["my-interested"],

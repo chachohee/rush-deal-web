@@ -6,6 +6,7 @@ import { z } from "zod";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
 import PasswordInput from "@/components/ui/PasswordInput";
 
 const schema = z.object({
@@ -29,8 +30,8 @@ export default function SignupPage() {
     try {
       await api.post("/api/v1/auth/signup", data);
       router.push("/login");
-    } catch {
-      setError("root", { message: "회원가입에 실패했습니다. 이미 사용 중인 이메일일 수 있습니다" });
+    } catch (e) {
+      setError("root", { message: getErrorMessage(e, "회원가입에 실패했습니다. 잠시 후 다시 시도해주세요") });
     }
   };
 

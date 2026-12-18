@@ -1,31 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useAuthStore } from "@/store/authStore";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
-
-interface TimeDeal {
-  id: string;
-  title: string;
-  description: string;
-  price: number;
-  status: string;
-  startAt: string;
-  endAt: string;
-  imageUrl?: string | null;
-}
-
-interface Product {
-  productId: string;
-  productName: string;
-  companyName: string;
-  price: number;
-  category: string;
-  imageUrl?: string | null;
-}
+import type { Product, TimeDealSummary } from "@/types";
 
 interface Stock {
   stockId: string;
@@ -47,7 +26,7 @@ interface OrderSummary {
 
 function fetchTimedealCount(status: string) {
   const qs = status ? `?status=${status}&size=1` : "?size=1";
-  return api.get(`/api/v1/timedeals${qs}`).then((r) => {
+  return api.get(`/api/v1/timedeals/seller/me${qs}`).then((r) => {
     const page = r.data?.data ?? r.data;
     return page?.totalElements ?? 0;
   });
@@ -84,15 +63,9 @@ function KpiCard({
 }
 
 export default function SellerDashboardPage() {
-  const router = useRouter();
-  const user = useAuthStore((s) => s.user);
+  const user = useRequireAuth(["SELLER", "MASTER"]);
 
-  useEffect(() => {
-    if (!user) { router.replace("/login"); return; }
-    if (user.role !== "SELLER" && user.role !== "MASTER") router.replace("/timedeals");
-  }, [user, router]);
-
-  const enabled = !!user && (user.role === "SELLER" || user.role === "MASTER");
+  const enabled = !!user;
 
   const { data: inProgress = 0 } = useQuery({
     queryKey: ["seller-kpi-inprogress"],
@@ -113,7 +86,7 @@ export default function SellerDashboardPage() {
   const { data: productsPage } = useQuery({
     queryKey: ["seller-recent-products"],
     queryFn: async () => {
-      const r = await api.get("/api/v1/products?size=5&sort=createdAt,desc");
+      const r = await api.get("/api/v1/products/seller/me?size=5&sort=createdAt,desc");
       return r.data?.data ?? r.data;
     },
     enabled,
@@ -124,12 +97,12 @@ export default function SellerDashboardPage() {
   const { data: recentDealsPage } = useQuery({
     queryKey: ["seller-recent-timedeals"],
     queryFn: async () => {
-      const r = await api.get("/api/v1/timedeals?size=5&sort=createdAt,desc");
+      const r = await api.get("/api/v1/timedeals/seller/me?size=5&sort=createdAt,desc");
       return r.data?.data ?? r.data;
     },
     enabled,
   });
-  const recentDeals: TimeDeal[] = recentDealsPage?.content ?? [];
+  const recentDeals: TimeDealSummary[] = recentDealsPage?.content ?? [];
 
   const { data: lowStock = [] } = useQuery<Stock[]>({
     queryKey: ["seller-low-stock"],

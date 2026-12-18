@@ -1,68 +1,79 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as PortOne from "@portone/browser-sdk/v2";
 import api from "@/lib/axios";
-import { useAuthStore } from "@/store/authStore";
+import { getErrorMessage } from "@/lib/apiError";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
+import type { PaymentRequest } from "@portone/browser-sdk/v2";
 import { useToast } from "@/components/ui/Toast";
+import type { OrderDetail } from "@/types";
 
 const STEPS = ["주문 확인", "결제 진행", "완료"];
 
 export default function PaymentPage() {
   const { orderId } = useParams<{ orderId: string }>();
   const router = useRouter();
-  const user = useAuthStore((s) => s.user);
+  const user = useRequireAuth();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const [status, setStatus] = useState<"idle" | "preparing" | "paying" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
 
   const currentStep = status === "idle" || status === "error" ? 0 : 1;
 
-  useEffect(() => {
-    if (!user) router.replace("/login");
-  }, [user, router]);
-
-  const { data: res, isLoading } = useQuery({
+  const { data: order, isLoading } = useQuery({
     queryKey: ["order", orderId],
     queryFn: async () => {
-      const r = await api.get(`/api/v1/orders/${orderId}`);
-      return r.data;
+      const r = await api.get<{ data: OrderDetail }>(`/api/v1/orders/${orderId}`);
+      return r.data.data;
     },
     enabled: !!orderId && !!user,
   });
-
-  const order = res?.data;
 
   const handlePay = async () => {
     if (!order) return;
     setStatus("preparing");
     setErrorMsg("");
 
+    const finish = () => {
+      queryClient.invalidateQueries({ queryKey: ["order", orderId] });
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["point-balance"] });
+      router.push(`/orders/${orderId}`);
+    };
+
+    let paid = false;
     try {
-      const prepareRes = await api.post("/api/v1/payments", {
-        orderId: order.orderId,
-        totalAmount: order.finalAmount,
-      });
-      const prepared = prepareRes.data?.data ?? prepareRes.data;
-      const portOnePaymentId: string = prepared.portOnePaymentId;
+      const prepareRes = await api.post<{
+        data: { orderStatus: string; paymentAmount: number; portOnePaymentId: string | null };
+      }>(`/api/v1/orders/${orderId}/payment`);
+      const { paymentAmount, portOnePaymentId } = prepareRes.data.data;
+
+      // 포인트로 전액 결제하면 결제창 없이 바로 완료된다
+      if (!portOnePaymentId) {
+        toast("결제가 완료되었습니다", "success");
+        finish();
+        return;
+      }
 
       setStatus("paying");
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const payResult = await PortOne.requestPayment({
         storeId: process.env.NEXT_PUBLIC_PORTONE_STORE_ID!,
         channelKey: process.env.NEXT_PUBLIC_PORTONE_CHANNEL_KEY!,
         paymentId: portOnePaymentId,
-        orderName: order.orderItems?.[0]?.productSnapshot?.productName ?? "Rush Deal 주문",
-        totalAmount: order.finalAmount,
+        orderName: order.orderItems[0]?.productName ?? "Rush Deal 주문",
+        totalAmount: Number(paymentAmount),
         currency: "CURRENCY_KRW",
         payMethod: "CARD",
         customer: {
           fullName: user?.name ?? "",
         },
-      } as any);
+        // SDK 타입은 쓰지 않는 간편결제 항목까지 모두 요구한다
+      } as PaymentRequest);
 
       if (payResult?.code) {
         setStatus("error");
@@ -70,22 +81,30 @@ export default function PaymentPage() {
         return;
       }
 
+      paid = true;
       await api.post("/api/v1/payments/complete", { portOnePaymentId });
 
       toast("결제가 완료되었습니다", "success");
-      router.push(`/orders/${orderId}`);
-    } catch {
+      finish();
+    } catch (e) {
+      if (paid) {
+        // 카드 결제는 끝났고 확인만 실패한 경우. 결제사 알림(웹훅)으로 이어서 처리되므로 다시 결제하게 하지 않는다.
+        toast("결제를 확인하고 있습니다. 잠시 후 주문 상태를 확인해주세요", "info");
+        finish();
+        return;
+      }
       setStatus("error");
-      setErrorMsg("결제 처리 중 오류가 발생했습니다. 다시 시도해주세요.");
-      toast("결제에 실패했습니다", "error");
+      setErrorMsg(getErrorMessage(e, "결제 처리 중 오류가 발생했습니다. 다시 시도해주세요."));
     }
   };
+
+  if (!user) return null;
 
   if (isLoading) return <div className="max-w-md mx-auto h-64 bg-gray-100 animate-pulse" />;
 
   if (!order) return <div className="text-center py-20 text-zinc-400 text-sm">주문을 찾을 수 없습니다</div>;
 
-  if (order.orderStatus !== "PENDING_PAYMENT") {
+  if (order.orderStatus !== "PENDING") {
     return (
       <div className="max-w-md mx-auto text-center py-20">
         <p className="text-zinc-400 text-sm mb-4">결제할 수 없는 주문입니다.</p>
@@ -128,7 +147,7 @@ export default function PaymentPage() {
         <div className="p-6 border-b border-gray-100">
           <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">주문 상품</p>
           <div className="flex flex-col gap-2">
-            {order.orderItems?.map((item: any) => (
+            {order.orderItems?.map((item) => (
               <div key={item.orderItemId} className="flex justify-between text-sm">
                 <span className="text-zinc-700">
                   {item.productName}
@@ -164,7 +183,7 @@ export default function PaymentPage() {
             <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">배송지</p>
             <p className="text-sm text-zinc-700">{order.shippingInfo.recipientName} · {order.shippingInfo.recipientPhone}</p>
             <p className="text-sm text-zinc-500">
-              {order.shippingInfo.addressBase ?? order.shippingInfo.address}
+              {order.shippingInfo.addressBase}
               {order.shippingInfo.addressDetail ? ` ${order.shippingInfo.addressDetail}` : ""}
             </p>
           </div>

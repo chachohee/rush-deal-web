@@ -5,17 +5,22 @@ import { useRouter, useParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useQuery } from "@tanstack/react-query";
-import { useAuthStore } from "@/store/authStore";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
+import type { TimeDealDetail } from "@/types";
+import { getErrorMessage } from "@/lib/apiError";
 
 const schema = z.object({
   title: z.string().min(1, "제목을 입력해주세요"),
   description: z.string().min(1, "설명을 입력해주세요"),
-  discountPrice: z.number().min(0, "할인가를 입력해주세요"),
-  limitQuantity: z.number().min(1, "인당 구매 제한 수량은 1 이상이어야 합니다"),
+  discountPrice: z.number({ error: "할인가를 입력해주세요" }).min(1, "할인가는 1원 이상이어야 합니다"),
+  limitQuantity: z.number({ error: "인당 구매 제한 수량을 입력해주세요" }).min(1, "인당 구매 제한 수량은 1 이상이어야 합니다"),
   startAt: z.string().min(1, "시작 시간을 입력해주세요"),
   endAt: z.string().min(1, "종료 시간을 입력해주세요"),
+}).refine((data) => new Date(data.startAt) < new Date(data.endAt), {
+  path: ["endAt"],
+  message: "종료 시간은 시작 시간보다 뒤여야 합니다",
 });
 
 type FormData = z.infer<typeof schema>;
@@ -31,18 +36,14 @@ function toLocalDatetimeValue(isoString: string) {
 
 export default function EditTimeDealPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { id } = useParams<{ id: string }>();
-  const user = useAuthStore((s) => s.user);
-
-  useEffect(() => {
-    if (!user) { router.replace("/login"); return; }
-    if (user.role !== "SELLER" && user.role !== "MASTER") router.replace("/timedeals");
-  }, [user, router]);
+  const user = useRequireAuth(["SELLER", "MASTER"]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["timedeal", id],
     queryFn: async () => {
-      const res = await api.get(`/api/v1/timedeals/${id}`);
+      const res = await api.get<TimeDealDetail>(`/api/v1/timedeals/${id}`);
       return res.data;
     },
     enabled: !!id,
@@ -52,34 +53,40 @@ export default function EditTimeDealPage() {
     register,
     handleSubmit,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, dirtyFields },
     setError,
   } = useForm<FormData>({ resolver: zodResolver(schema) });
 
   useEffect(() => {
     if (data) {
-      const d = data.timeDeal ?? data.data ?? data;
+      const d = data.timeDeal;
       reset({
-        title: d.timeDealInfo?.title ?? d.title ?? "",
-        description: d.timeDealInfo?.description ?? d.description ?? "",
-        discountPrice: d.price?.amount ?? d.discountPrice ?? 0,
-        limitQuantity: d.limitQuantity?.quantity ?? d.stockQuantity ?? 1,
-        startAt: (d.period?.startAt ?? d.startAt) ? toLocalDatetimeValue(d.period?.startAt ?? d.startAt) : "",
-        endAt: (d.period?.endAt ?? d.endAt) ? toLocalDatetimeValue(d.period?.endAt ?? d.endAt) : "",
+        title: d.timeDealInfo.title,
+        description: d.timeDealInfo.description,
+        discountPrice: d.price.amount,
+        limitQuantity: d.limitQuantity?.quantity ?? 1,
+        startAt: toLocalDatetimeValue(d.period.startAt),
+        endAt: toLocalDatetimeValue(d.period.endAt),
       });
     }
   }, [data, reset]);
 
   const onSubmit = async (formData: FormData) => {
     try {
+      // 바꾼 항목만 보낸다. 화면의 시간에는 초가 없어서 그대로 보내면 원래 시각이 달라진다.
       await api.patch(`/api/v1/timedeals/${id}`, {
-        ...formData,
-        startAt: new Date(formData.startAt).toISOString(),
-        endAt: new Date(formData.endAt).toISOString(),
+        ...(dirtyFields.title && { title: formData.title }),
+        ...(dirtyFields.description && { description: formData.description }),
+        ...(dirtyFields.discountPrice && { discountPrice: formData.discountPrice }),
+        ...(dirtyFields.limitQuantity && { limitQuantity: formData.limitQuantity }),
+        ...(dirtyFields.startAt && { startAt: new Date(formData.startAt).toISOString() }),
+        ...(dirtyFields.endAt && { endAt: new Date(formData.endAt).toISOString() }),
       });
+      queryClient.invalidateQueries({ queryKey: ["timedeal", id] });
+      queryClient.invalidateQueries({ queryKey: ["seller-timedeals"] });
       router.push("/seller/timedeals");
-    } catch {
-      setError("root", { message: "타임딜 수정에 실패했습니다. 다시 시도해주세요." });
+    } catch (e) {
+      setError("root", { message: getErrorMessage(e, "타임딜 수정에 실패했습니다. 입력값을 확인해주세요.") });
     }
   };
 

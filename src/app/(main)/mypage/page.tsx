@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,24 +8,17 @@ import { z } from "zod";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
+import type { ShippingAddress } from "@/types";
 import { useToast } from "@/components/ui/Toast";
 import PasswordInput from "@/components/ui/PasswordInput";
-
-interface ShippingAddress {
-  addressId: number;
-  recipientName: string;
-  recipientPhone: string;
-  zipCode: string;
-  addressBase: string;
-  addressDetail: string;
-  deliveryMessage: string | null;
-  isDefault: boolean;
-}
 
 const profileSchema = z.object({
   name: z.string().min(1, "이름을 입력해주세요"),
   password: z.string().optional()
-    .refine((v) => !v || v.length >= 8, { message: "비밀번호는 8자 이상이어야 합니다" }),
+    .refine((v) => !v || v.length >= 8, { message: "비밀번호는 8자 이상이어야 합니다" })
+    .refine((v) => !v || /[!@#$%^&*]/.test(v), { message: "특수문자를 포함해야 합니다" }),
 });
 
 const addressSchema = z.object({
@@ -112,8 +105,8 @@ function AddressFormComp({
 
 export default function MyPage() {
   const router = useRouter();
-  const { user, updateName, clearAuth } = useAuthStore();
-  const accessToken = useAuthStore((s) => s.accessToken);
+  const user = useRequireAuth();
+  const { updateName, clearAuth } = useAuthStore();
   const queryClient = useQueryClient();
 
   const [isEditingProfile, setIsEditingProfile] = useState(false);
@@ -129,10 +122,6 @@ export default function MyPage() {
     enabled: !!user,
   });
   const pointBalance: number = pointData?.balance ?? pointData?.data?.balance ?? 0;
-
-  useEffect(() => {
-    if (!user) router.replace("/login");
-  }, [user, router]);
 
   const { data: addresses = [] } = useQuery<ShippingAddress[]>({
     queryKey: ["shipping-addresses"],
@@ -150,7 +139,7 @@ export default function MyPage() {
       setEditingAddressId(null);
       toast("배송지가 추가되었습니다", "success");
     },
-    onError: () => toast("배송지 추가에 실패했습니다", "error"),
+    onError: (e) => toast(getErrorMessage(e, "배송지 추가에 실패했습니다"), "error"),
   });
 
   const updateAddress = useMutation({
@@ -161,7 +150,7 @@ export default function MyPage() {
       setEditingAddressId(null);
       toast("배송지가 수정되었습니다", "success");
     },
-    onError: () => toast("배송지 수정에 실패했습니다", "error"),
+    onError: (e) => toast(getErrorMessage(e, "배송지 수정에 실패했습니다"), "error"),
   });
 
   const setDefault = useMutation({
@@ -170,6 +159,7 @@ export default function MyPage() {
       queryClient.invalidateQueries({ queryKey: ["shipping-addresses"] });
       toast("기본 배송지가 변경되었습니다", "success");
     },
+    onError: (e) => toast(getErrorMessage(e, "기본 배송지를 바꾸지 못했습니다"), "error"),
   });
 
   const deleteAddress = useMutation({
@@ -178,12 +168,13 @@ export default function MyPage() {
       queryClient.invalidateQueries({ queryKey: ["shipping-addresses"] });
       toast("배송지가 삭제되었습니다", "success");
     },
+    onError: (e) => toast(getErrorMessage(e, "배송지를 삭제하지 못했습니다"), "error"),
   });
 
   const { register, handleSubmit, reset, formState: { errors, isSubmitting }, setError } =
     useForm<ProfileForm>({
       resolver: zodResolver(profileSchema),
-      defaultValues: { name: user?.name ?? "", password: "" },
+      values: { name: user?.name ?? "", password: "" },
     });
 
   const onProfileSubmit = async (data: ProfileForm) => {
@@ -191,11 +182,11 @@ export default function MyPage() {
       const body: Record<string, string> = { name: data.name };
       if (data.password) body.password = data.password;
       await api.put("/api/v1/users/me", body);
-      if (user && accessToken) updateName(data.name);
+      updateName(data.name);
       setIsEditingProfile(false);
       toast("프로필이 수정되었습니다", "success");
-    } catch {
-      setError("root", { message: "수정에 실패했습니다. 다시 시도해주세요." });
+    } catch (e) {
+      setError("root", { message: getErrorMessage(e, "수정에 실패했습니다. 다시 시도해주세요.") });
     }
   };
 
@@ -240,7 +231,7 @@ export default function MyPage() {
                 <label className={labelCls}>
                   새 비밀번호 <span className="normal-case font-normal text-zinc-400">(변경 시에만 입력)</span>
                 </label>
-                <PasswordInput {...register("password")} placeholder="8자 이상" className={inputCls} />
+                <PasswordInput {...register("password")} placeholder="8자 이상, 특수문자 포함" className={inputCls} />
                 {errors.password && <p className="text-red-500 text-xs mt-1">{errors.password.message}</p>}
               </div>
               <div>

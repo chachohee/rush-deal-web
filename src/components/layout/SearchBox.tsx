@@ -6,38 +6,47 @@ import api from "@/lib/axios";
 
 interface Props {
   variant?: "desktop" | "mobile";
+  onSearch?: () => void;
 }
 
-export default function SearchBox({ variant = "desktop" }: Props) {
+export default function SearchBox({ variant = "desktop", onSearch }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [term, setTerm] = useState("");
+  // 검색 페이지에서는 주소의 검색어를, 다른 페이지로 옮기면 빈 칸을 보여 준다
+  const urlTerm = pathname === "/search" ? (searchParams.get("q") ?? "") : "";
+  const [term, setTerm] = useState(urlTerm);
+  const [prevUrlTerm, setPrevUrlTerm] = useState(urlTerm);
+  if (prevUrlTerm !== urlTerm) {
+    setPrevUrlTerm(urlTerm);
+    setTerm(urlTerm);
+  }
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setTerm(pathname === "/search" ? (searchParams.get("q") ?? "") : "");
-  }, [pathname, searchParams]);
-
-  useEffect(() => {
     const q = term.trim();
-    if (q.length < 1) {
-      setSuggestions([]);
-      return;
-    }
+    let cancelled = false;
     const handle = setTimeout(async () => {
+      if (!q) {
+        setSuggestions([]);
+        return;
+      }
       try {
         const res = await api.get(`/api/v1/timedeals/search/suggest?q=${encodeURIComponent(q)}&size=8`);
-        setSuggestions(Array.isArray(res.data) ? res.data : []);
+        // 늦게 도착한 이전 검색어의 결과는 버린다
+        if (!cancelled) setSuggestions(Array.isArray(res.data) ? res.data : []);
       } catch {
-        setSuggestions([]);
+        if (!cancelled) setSuggestions([]);
       }
     }, 200);
-    return () => clearTimeout(handle);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
   }, [term]);
 
   useEffect(() => {
@@ -55,6 +64,7 @@ export default function SearchBox({ variant = "desktop" }: Props) {
     if (!trimmed) return;
     setOpen(false);
     router.push(`/search?q=${encodeURIComponent(trimmed)}`);
+    onSearch?.();
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

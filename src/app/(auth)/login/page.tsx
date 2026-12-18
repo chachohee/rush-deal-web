@@ -6,6 +6,7 @@ import { z } from "zod";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
 import { useAuthStore } from "@/store/authStore";
 import PasswordInput from "@/components/ui/PasswordInput";
 
@@ -18,6 +19,12 @@ type FormData = z.infer<typeof schema>;
 
 const inputCls = "w-full border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-gray-900 transition-colors";
 
+// JWT 본문은 base64url 이라 "-", "_" 를 바꿔야 atob 로 읽을 수 있다
+function getRole(accessToken: string): string {
+  const payload = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(atob(payload)).role ?? "";
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -29,16 +36,17 @@ export default function LoginPage() {
     try {
       const res = await api.post("/api/v1/auth/login", data);
       const { accessToken } = res.data as { accessToken: string };
-      const payload = JSON.parse(atob(accessToken.split(".")[1]));
-      const role: string = payload.role ?? "";
+      const role = getRole(accessToken);
       const meRes = await api.get("/api/v1/users/me", {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       const { userId, email, name } = meRes.data.data ?? meRes.data;
       setAuth(accessToken, { userId, email, name, role });
       router.push("/timedeals");
-    } catch {
-      setError("root", { message: "이메일 또는 비밀번호가 올바르지 않습니다" });
+    } catch (e) {
+      setError("root", {
+        message: getErrorMessage(e, "로그인하지 못했습니다. 잠시 후 다시 시도해주세요"),
+      });
     }
   };
 
