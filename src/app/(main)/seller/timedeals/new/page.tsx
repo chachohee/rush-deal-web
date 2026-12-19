@@ -46,7 +46,7 @@ export default function NewTimeDealPage() {
   const queryClient = useQueryClient();
   const user = useRequireAuth(["SELLER", "MASTER"]);
 
-  const { data: productsData } = useQuery({
+  const { data: productsData, isError: productsError, refetch: refetchProducts } = useQuery({
     queryKey: ["seller-products"],
     queryFn: async () => {
       const res = await api.get("/api/v1/products/seller/me?size=100");
@@ -112,6 +112,14 @@ export default function NewTimeDealPage() {
                 </option>
               ))}
             </select>
+            {productsError && !productsData && (
+              <p role="alert" className="text-xs text-zinc-500 mt-1">
+                상품 목록을 불러오지 못했습니다.{" "}
+                <button type="button" onClick={() => refetchProducts()} className="font-semibold underline">
+                  다시 시도
+                </button>
+              </p>
+            )}
             {errors.productId && <p className="text-red-500 text-xs mt-1">{errors.productId.message}</p>}
           </div>
 

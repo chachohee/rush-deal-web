@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import Highlight from "@/components/timedeal/Highlight";
 import TimeDealCard from "@/components/timedeal/TimeDealCard";
 import type { TimeDealSummary } from "@/types";
@@ -35,6 +36,8 @@ function SearchResults() {
   const {
     data,
     isLoading,
+    isError,
+    refetch,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -68,6 +71,8 @@ function SearchResults() {
     data?.pages[0]?.data?.totalElements ??
     results.length;
 
+  const loadFailed = isError && !data;
+
   return (
     <div>
       <div className="flex items-end justify-between mb-8 pb-4 border-b border-gray-200">
@@ -77,7 +82,9 @@ function SearchResults() {
             &quot;<span className="text-blue-600">{q}</span>&quot;
           </h1>
         </div>
-        <p className="text-xs text-zinc-400 tabular-nums">{totalElements}개</p>
+        {!loadFailed && (
+          <p className="text-xs text-zinc-400 tabular-nums">{totalElements}개</p>
+        )}
       </div>
 
       {!q ? (
@@ -88,6 +95,8 @@ function SearchResults() {
             <div key={i} className="aspect-square bg-gray-100 animate-pulse" />
           ))}
         </div>
+      ) : loadFailed ? (
+        <LoadError what="검색 결과를" onRetry={() => refetch()} />
       ) : results.length === 0 ? (
         <div className="text-center text-zinc-400 py-24 text-sm">검색 결과가 없습니다</div>
       ) : (

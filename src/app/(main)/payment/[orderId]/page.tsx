@@ -5,7 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as PortOne from "@portone/browser-sdk/v2";
 import api from "@/lib/axios";
-import { getErrorMessage } from "@/lib/apiError";
+import LoadError from "@/components/ui/LoadError";
+import { getErrorMessage, isNotFound } from "@/lib/apiError";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import type { PaymentRequest } from "@portone/browser-sdk/v2";
 import { useToast } from "@/components/ui/Toast";
@@ -24,7 +25,7 @@ export default function PaymentPage() {
 
   const currentStep = status === "idle" || status === "error" ? 0 : 1;
 
-  const { data: order, isLoading } = useQuery({
+  const { data: order, isLoading, error, refetch } = useQuery({
     queryKey: ["order", orderId],
     queryFn: async () => {
       const r = await api.get<{ data: OrderDetail }>(`/api/v1/orders/${orderId}`);
@@ -102,7 +103,13 @@ export default function PaymentPage() {
 
   if (isLoading) return <div className="max-w-md mx-auto h-64 bg-gray-100 animate-pulse" />;
 
-  if (!order) return <div className="text-center py-20 text-zinc-400 text-sm">주문을 찾을 수 없습니다</div>;
+  if (!order) {
+    return isNotFound(error) ? (
+      <div className="text-center py-20 text-zinc-400 text-sm">주문을 찾을 수 없습니다</div>
+    ) : (
+      <LoadError what="주문을" onRetry={() => refetch()} />
+    );
+  }
 
   if (order.orderStatus !== "PENDING") {
     return (

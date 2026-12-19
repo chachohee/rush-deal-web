@@ -32,6 +32,12 @@ function fetchTimedealCount(status: string) {
   });
 }
 
+/** 목록이 비었을 때의 문구. 아직 못 불러온 것과 정말 없는 것을 구분한다 */
+function emptyText(query: { data: unknown; isError: boolean }, empty: string) {
+  if (query.data) return empty;
+  return query.isError ? "불러오지 못했습니다" : "불러오는 중...";
+}
+
 function KpiCard({
   label,
   value,
@@ -67,23 +73,23 @@ export default function SellerDashboardPage() {
 
   const enabled = !!user;
 
-  const { data: inProgress = 0 } = useQuery({
+  const inProgress = useQuery({
     queryKey: ["seller-kpi-inprogress"],
     queryFn: () => fetchTimedealCount("IN_PROGRESS"),
     enabled,
   });
-  const { data: scheduled = 0 } = useQuery({
+  const scheduled = useQuery({
     queryKey: ["seller-kpi-scheduled"],
     queryFn: () => fetchTimedealCount("SCHEDULED"),
     enabled,
   });
-  const { data: ended = 0 } = useQuery({
+  const ended = useQuery({
     queryKey: ["seller-kpi-ended"],
     queryFn: () => fetchTimedealCount("ENDED"),
     enabled,
   });
 
-  const { data: productsPage } = useQuery({
+  const products = useQuery({
     queryKey: ["seller-recent-products"],
     queryFn: async () => {
       const r = await api.get("/api/v1/products/seller/me?size=5&sort=createdAt,desc");
@@ -91,10 +97,10 @@ export default function SellerDashboardPage() {
     },
     enabled,
   });
-  const recentProducts: Product[] = productsPage?.content ?? [];
-  const totalProducts: number = productsPage?.totalElements ?? 0;
+  const recentProducts: Product[] = products.data?.content ?? [];
+  const totalProducts: number | undefined = products.data && (products.data.totalElements ?? 0);
 
-  const { data: recentDealsPage } = useQuery({
+  const timedeals = useQuery({
     queryKey: ["seller-recent-timedeals"],
     queryFn: async () => {
       const r = await api.get("/api/v1/timedeals/seller/me?size=5&sort=createdAt,desc");
@@ -102,9 +108,9 @@ export default function SellerDashboardPage() {
     },
     enabled,
   });
-  const recentDeals: TimeDealSummary[] = recentDealsPage?.content ?? [];
+  const recentDeals: TimeDealSummary[] = timedeals.data?.content ?? [];
 
-  const { data: lowStock = [] } = useQuery<Stock[]>({
+  const stocks = useQuery<Stock[]>({
     queryKey: ["seller-low-stock"],
     queryFn: async () => {
       const r = await api.get("/api/v1/stocks/seller/me/low?threshold=10&limit=5");
@@ -113,7 +119,9 @@ export default function SellerDashboardPage() {
     enabled,
   });
 
-  const { data: orderSummary } = useQuery<OrderSummary>({
+  const lowStock = stocks.data ?? [];
+
+  const orders = useQuery<OrderSummary>({
     queryKey: ["seller-order-summary"],
     queryFn: async () => {
       const r = await api.get("/api/v1/orders/seller/me/summary");
@@ -122,13 +130,10 @@ export default function SellerDashboardPage() {
     enabled,
   });
 
-  const totalRevenue = Number(orderSummary?.totalRevenue ?? 0);
-  const revenue7d = Number(orderSummary?.revenueLast7Days ?? 0);
-  const totalOrders = orderSummary?.totalOrders ?? 0;
-  const orders7d = orderSummary?.ordersLast7Days ?? 0;
+  const orderSummary = orders.data;
 
   // 관심 등록자 합계: 최근 타임딜에 대한 카운트 sum
-  const { data: interestCounts = [] } = useQuery<number[]>({
+  const interests = useQuery<number[]>({
     queryKey: ["seller-interest-counts", recentDeals.map((d) => d.id).join(",")],
     queryFn: async () => {
       if (recentDeals.length === 0) return [];
@@ -137,14 +142,20 @@ export default function SellerDashboardPage() {
           api
             .get(`/api/v1/timedeals/${d.id}/interest/count`)
             .then((r) => r.data?.count ?? r.data?.data?.count ?? 0)
-            .catch(() => 0)
         )
       );
       return results;
     },
     enabled: enabled && recentDeals.length > 0,
   });
-  const totalInterests = interestCounts.reduce((a, b) => a + b, 0);
+  const interestCounts = interests.data;
+  // 타임딜이 하나도 없으면 조회하지 않고 0으로 본다
+  const totalInterests =
+    timedeals.data && recentDeals.length === 0 ? 0 : interestCounts?.reduce((a, b) => a + b, 0);
+
+  const failed = [inProgress, scheduled, ended, products, timedeals, stocks, orders, interests].filter(
+    (q) => q.isError && !q.data
+  );
 
   if (!user) return null;
 
@@ -173,13 +184,22 @@ export default function SellerDashboardPage() {
         </div>
       </div>
 
+      {failed.length > 0 && (
+        <div role="alert" className="mb-6 px-4 py-3 border-l-2 border-amber-400 bg-amber-50 text-xs text-amber-700 flex items-center justify-between">
+          <span>일부 정보를 불러오지 못했습니다. 불러오지 못한 값은 &quot;-&quot;로 표시됩니다.</span>
+          <button onClick={() => failed.forEach((q) => q.refetch())} className="font-semibold underline">
+            다시 시도
+          </button>
+        </div>
+      )}
+
       {/* KPI Row 1: 타임딜 상태 */}
       <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">타임딜</p>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-gray-200 mb-8">
-        <KpiCard label="진행 중" value={inProgress} tone="blue" href="/seller/timedeals" />
-        <KpiCard label="예정" value={scheduled} tone="neutral" href="/seller/timedeals" />
-        <KpiCard label="마감" value={ended} tone="neutral" href="/seller/timedeals" />
-        <KpiCard label="등록 상품" value={totalProducts} href="/seller/products" />
+        <KpiCard label="진행 중" value={inProgress.data ?? "-"} tone="blue" href="/seller/timedeals" />
+        <KpiCard label="예정" value={scheduled.data ?? "-"} tone="neutral" href="/seller/timedeals" />
+        <KpiCard label="마감" value={ended.data ?? "-"} tone="neutral" href="/seller/timedeals" />
+        <KpiCard label="등록 상품" value={totalProducts ?? "-"} href="/seller/products" />
       </div>
 
       {/* KPI Row 2: 매출/주문 */}
@@ -187,21 +207,21 @@ export default function SellerDashboardPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-gray-200 mb-8">
         <KpiCard
           label="누적 매출"
-          value={`${totalRevenue.toLocaleString()}원`}
+          value={orderSummary ? `${Number(orderSummary.totalRevenue ?? 0).toLocaleString()}원` : "-"}
           tone="blue"
         />
         <KpiCard
           label="누적 주문"
-          value={`${totalOrders.toLocaleString()}건`}
+          value={orderSummary ? `${(orderSummary.totalOrders ?? 0).toLocaleString()}건` : "-"}
         />
         <KpiCard
           label="최근 7일 매출"
-          value={`${revenue7d.toLocaleString()}원`}
-          hint={`7일 ${orders7d.toLocaleString()}건`}
+          value={orderSummary ? `${Number(orderSummary.revenueLast7Days ?? 0).toLocaleString()}원` : "-"}
+          hint={`7일 ${orderSummary ? (orderSummary.ordersLast7Days ?? 0).toLocaleString() : "-"}건`}
         />
         <KpiCard
           label="관심 등록자"
-          value={totalInterests.toLocaleString()}
+          value={totalInterests?.toLocaleString() ?? "-"}
           hint="최근 타임딜 5개 합산"
         />
       </div>
@@ -220,7 +240,7 @@ export default function SellerDashboardPage() {
         </div>
         {lowStock.length === 0 ? (
           <div className="bg-white border border-gray-200 p-6 text-center text-xs text-zinc-400">
-            재고가 부족한 항목이 없습니다 (기준: 10개 미만)
+            {emptyText(stocks, "재고가 부족한 항목이 없습니다 (기준: 10개 미만)")}
           </div>
         ) : (
           <div className="bg-white border border-gray-200">
@@ -273,7 +293,7 @@ export default function SellerDashboardPage() {
           </div>
           {recentDeals.length === 0 ? (
             <div className="bg-white border border-gray-200 p-6 text-center text-xs text-zinc-400">
-              등록된 타임딜이 없습니다
+              {emptyText(timedeals, "등록된 타임딜이 없습니다")}
             </div>
           ) : (
             <div className="bg-white border border-gray-200 flex flex-col divide-y divide-gray-100">
@@ -293,7 +313,7 @@ export default function SellerDashboardPage() {
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium truncate">{d.title}</p>
                     <p className="text-xs text-zinc-400 truncate">
-                      {d.price?.toLocaleString()}원 · 관심 {interestCounts[i] ?? 0}
+                      {d.price?.toLocaleString()}원 · 관심 {interestCounts?.[i] ?? "-"}
                     </p>
                   </div>
                   <span className="text-xs text-zinc-400 tracking-wide flex-shrink-0">{d.status}</span>
@@ -312,7 +332,7 @@ export default function SellerDashboardPage() {
           </div>
           {recentProducts.length === 0 ? (
             <div className="bg-white border border-gray-200 p-6 text-center text-xs text-zinc-400">
-              등록된 상품이 없습니다
+              {emptyText(products, "등록된 상품이 없습니다")}
             </div>
           ) : (
             <div className="bg-white border border-gray-200 flex flex-col divide-y divide-gray-100">

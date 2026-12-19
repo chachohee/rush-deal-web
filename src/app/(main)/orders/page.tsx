@@ -4,6 +4,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import type { OrderSummary, Page } from "@/types";
 
@@ -19,7 +20,7 @@ export default function OrdersPage() {
   const router = useRouter();
   const user = useRequireAuth();
 
-  const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
+  const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ["orders"],
     queryFn: async ({ pageParam }) => {
       const res = await api.get<{ data: Page<OrderSummary> }>(
@@ -50,7 +51,9 @@ export default function OrdersPage() {
     <div>
       <h1 className="text-2xl font-bold tracking-tight mb-8">주문 내역</h1>
 
-      {orders.length === 0 ? (
+      {isError && !data ? (
+        <LoadError what="주문 내역을" onRetry={() => refetch()} />
+      ) : orders.length === 0 ? (
         <div className="text-center py-24 text-zinc-400 text-sm">
           <p className="mb-4">주문 내역이 없습니다</p>
           <Link href="/timedeals" className="text-blue-600 font-medium hover:underline">

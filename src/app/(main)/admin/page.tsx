@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import Link from "next/link";
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import { getErrorMessage } from "@/lib/apiError";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import { useToast } from "@/components/ui/Toast";
@@ -186,7 +187,7 @@ export default function AdminPage() {
   });
 
   // 상품 관리 쿼리 및 뮤테이션
-  const { data: productsData, isLoading: productsLoading } = useQuery({
+  const { data: productsData, isLoading: productsLoading, isError: productsError, refetch: refetchProducts } = useQuery({
     queryKey: ["admin-products"],
     queryFn: async () => {
       const res = await api.get("/api/v1/products/admin/all?size=100&sort=createdAt,desc");
@@ -195,7 +196,7 @@ export default function AdminPage() {
     enabled: tab === "products" && !!user,
   });
 
-  const { data: auditData, isLoading: auditLoading } = useQuery({
+  const { data: auditData, isLoading: auditLoading, isError: auditError, refetch: refetchAudit } = useQuery({
     queryKey: ["admin-audit-logs", applied.action],
     queryFn: async () => {
       const params = new URLSearchParams({ size: "50" });
@@ -221,7 +222,7 @@ export default function AdminPage() {
     onError: (e) => toast(getErrorMessage(e, "상품을 삭제하지 못했습니다"), "error"),
   });
 
-  const { data: usersData, isLoading: usersLoading } = useQuery({
+  const { data: usersData, isLoading: usersLoading, isError: usersError, refetch: refetchUsers } = useQuery({
     queryKey: ["admin-users"],
     queryFn: async () => {
       const res = await api.get("/api/v1/users/all");
@@ -230,7 +231,7 @@ export default function AdminPage() {
     enabled: tab === "users" && !!user,
   });
 
-  const { data: dealData, isLoading: dealsLoading } = useQuery({
+  const { data: dealData, isLoading: dealsLoading, isError: dealsError, refetch: refetchDeals } = useQuery({
     queryKey: ["admin-timedeals"],
     queryFn: async () => {
       const res = await api.get("/api/v1/timedeals/admin/all?size=50&sort=createdAt,desc");
@@ -250,7 +251,7 @@ export default function AdminPage() {
     onError: (e) => toast(getErrorMessage(e, "강제 종료하지 못했습니다"), "error"),
   });
 
-  const { data: policyData, isLoading: policiesLoading } = useQuery({
+  const { data: policyData, isLoading: policiesLoading, isError: policiesError, refetch: refetchPolicies } = useQuery({
     queryKey: ["admin-queue-policies"],
     queryFn: async () => {
       const res = await api.get("/api/v1/queue/policies?size=50");
@@ -259,7 +260,7 @@ export default function AdminPage() {
     enabled: tab === "queue-policies" && !!user,
   });
 
-  const { data: allDealsData } = useQuery({
+  const { data: allDealsData, isError: allDealsError, refetch: refetchAllDeals } = useQuery({
     queryKey: ["admin-all-timedeals-for-policy"],
     queryFn: async () => {
       const res = await api.get("/api/v1/timedeals?size=100&sort=createdAt,desc");
@@ -268,7 +269,7 @@ export default function AdminPage() {
     enabled: tab === "queue-policies" && !!user,
   });
 
-  const { data: selectedDealDetail } = useQuery({
+  const { data: selectedDealDetail, isError: selectedDealError, refetch: refetchSelectedDeal } = useQuery({
     queryKey: ["admin-timedeal-detail-for-policy", selectedTimeDealId],
     queryFn: async () => {
       const res = await api.get(`/api/v1/timedeals/${selectedTimeDealId}`);
@@ -278,7 +279,7 @@ export default function AdminPage() {
   });
 
   // 패널용 타임딜 상세 조회
-  const { data: panelDealDetail, isLoading: panelDealLoading } = useQuery({
+  const { data: panelDealDetail, isLoading: panelDealLoading, isError: panelDealError, refetch: refetchPanelDeal } = useQuery({
     queryKey: ["panel-timedeal-detail", panel?.data?.id],
     queryFn: async () => {
       const res = await api.get(`/api/v1/timedeals/${panel!.data.id}`);
@@ -620,6 +621,8 @@ export default function AdminPage() {
         <div className="bg-white border border-gray-200 overflow-x-auto">
           {usersLoading ? (
             <div className="p-8 text-center text-zinc-400 text-sm">불러오는 중...</div>
+          ) : usersError && !usersData ? (
+            <LoadError compact what="유저 목록을" onRetry={() => refetchUsers()} />
           ) : (
             <table className="w-full text-sm min-w-[640px]">
               <thead className="bg-gray-50 text-zinc-500 text-xs">
@@ -688,6 +691,8 @@ export default function AdminPage() {
           <div className="bg-white border border-gray-200 overflow-x-auto">
             {dealsLoading ? (
               <div className="p-8 text-center text-zinc-400 text-sm">불러오는 중...</div>
+            ) : dealsError && !dealData ? (
+              <LoadError compact what="타임딜을" onRetry={() => refetchDeals()} />
             ) : (
               <table className="w-full text-sm min-w-[580px]">
                 <thead className="bg-gray-50 text-zinc-500 text-xs">
@@ -801,6 +806,21 @@ export default function AdminPage() {
                         </option>
                       ))}
                   </select>
+                  {((allDealsError && !allDealsData) || (selectedDealError && !selectedDealDetail)) && (
+                    <p role="alert" className="text-xs text-zinc-500 mt-1">
+                      타임딜 정보를 불러오지 못했습니다.{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!allDealsData) refetchAllDeals();
+                          if (selectedTimeDealId && !selectedDealDetail) refetchSelectedDeal();
+                        }}
+                        className="font-semibold underline"
+                      >
+                        다시 시도
+                      </button>
+                    </p>
+                  )}
                   {selectedTimeDealId && selectedTimeDealStatus === "IN_PROGRESS" && (
                     <p className="text-xs text-amber-600 mt-1">진행중인 타임딜은 시간 변경 시 타임딜 정보에는 반영되지 않습니다.</p>
                   )}
@@ -855,6 +875,8 @@ export default function AdminPage() {
           <div className="bg-white border border-gray-200 overflow-x-auto">
             {policiesLoading ? (
               <div className="p-8 text-center text-zinc-400 text-sm">불러오는 중...</div>
+            ) : policiesError && !policyData ? (
+              <LoadError compact what="대기열 정책을" onRetry={() => refetchPolicies()} />
             ) : (
               <>
                 <table className="w-full text-sm min-w-[640px]">
@@ -918,6 +940,8 @@ export default function AdminPage() {
           <div className="bg-white border border-gray-200 overflow-x-auto">
             {productsLoading ? (
               <div className="p-8 text-center text-zinc-400 text-sm">불러오는 중...</div>
+            ) : productsError && !productsData ? (
+              <LoadError compact what="상품을" onRetry={() => refetchProducts()} />
             ) : filteredProducts.length === 0 ? (
               <div className="p-8 text-center text-zinc-400 text-sm">{appliedQ ? "검색 결과가 없습니다" : "등록된 상품이 없습니다"}</div>
             ) : (
@@ -967,6 +991,8 @@ export default function AdminPage() {
           <div className="bg-white border border-gray-200 overflow-x-auto">
             {auditLoading ? (
               <div className="p-8 text-center text-zinc-400 text-sm">불러오는 중...</div>
+            ) : auditError && !auditData ? (
+              <LoadError compact what="감사 로그를" onRetry={() => refetchAudit()} />
             ) : filteredAuditLogs.length === 0 ? (
               <div className="p-8 text-center text-zinc-400 text-sm">{appliedQ || applied.action || appliedFrom || appliedTo ? "검색 결과가 없습니다" : "기록된 감사 로그가 없습니다"}</div>
             ) : (
@@ -1137,6 +1163,8 @@ export default function AdminPage() {
                       <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">상품 목록</p>
                       {panelDealLoading ? (
                         <p className="text-xs text-zinc-400">불러오는 중...</p>
+                      ) : panelDealError && !panelDealDetail ? (
+                        <LoadError compact what="상품 목록을" onRetry={() => refetchPanelDeal()} />
                       ) : products.length === 0 ? (
                         <p className="text-xs text-zinc-400">상품 정보 없음</p>
                       ) : (
@@ -1162,7 +1190,11 @@ export default function AdminPage() {
                                       </div>
                                     </>
                                   ) : (
-                                    <span className="text-zinc-400">상품 정보 불러오는 중...</span>
+                                    <span className="text-zinc-400">
+                                      {panelProductQueries[panelProductIds.indexOf(p.productId)]?.isError
+                                        ? "상품 정보를 불러오지 못했습니다"
+                                        : "상품 정보 불러오는 중..."}
+                                    </span>
                                   )}
                                 </div>
                                 <span className={`shrink-0 text-xs font-semibold ${isSoldOut ? "text-red-500" : "text-green-600"}`}>

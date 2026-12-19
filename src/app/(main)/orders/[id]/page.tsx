@@ -3,7 +3,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import api from "@/lib/axios";
-import { getErrorMessage } from "@/lib/apiError";
+import LoadError from "@/components/ui/LoadError";
+import { getErrorMessage, isNotFound } from "@/lib/apiError";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import { useToast } from "@/components/ui/Toast";
 import type { OrderDetail } from "@/types";
@@ -21,7 +22,7 @@ export default function OrderDetailPage() {
 
   const user = useRequireAuth();
 
-  const { data: order, isLoading } = useQuery({
+  const { data: order, isLoading, error, refetch } = useQuery({
     queryKey: ["order", id],
     queryFn: async () => {
       const r = await api.get<{ data: OrderDetail }>(`/api/v1/orders/${id}`);
@@ -68,7 +69,13 @@ export default function OrderDetailPage() {
 
   if (!user) return null;
   if (isLoading) return <div className="max-w-2xl mx-auto h-64 bg-gray-100 animate-pulse" />;
-  if (!order) return <div className="text-center py-20 text-zinc-400 text-sm">주문을 찾을 수 없습니다</div>;
+  if (!order) {
+    return isNotFound(error) ? (
+      <div className="text-center py-20 text-zinc-400 text-sm">주문을 찾을 수 없습니다</div>
+    ) : (
+      <LoadError what="주문을" onRetry={() => refetch()} />
+    );
+  }
 
   return (
     <div className="max-w-2xl mx-auto">

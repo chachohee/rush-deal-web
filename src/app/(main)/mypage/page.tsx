@@ -8,6 +8,7 @@ import { z } from "zod";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import { getErrorMessage } from "@/lib/apiError";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import type { ShippingAddress } from "@/types";
@@ -113,7 +114,7 @@ export default function MyPage() {
   const [editingAddressId, setEditingAddressId] = useState<number | "new" | null>(null);
   const { toast } = useToast();
 
-  const { data: pointData } = useQuery({
+  const { data: pointData, isError: pointError, refetch: refetchPoint } = useQuery({
     queryKey: ["point-balance"],
     queryFn: async () => {
       const res = await api.get("/api/v1/points/balance");
@@ -123,7 +124,12 @@ export default function MyPage() {
   });
   const pointBalance: number = pointData?.balance ?? pointData?.data?.balance ?? 0;
 
-  const { data: addresses = [] } = useQuery<ShippingAddress[]>({
+  const {
+    data: addressData,
+    isLoading: addressLoading,
+    isError: addressError,
+    refetch: refetchAddresses,
+  } = useQuery<ShippingAddress[]>({
     queryKey: ["shipping-addresses"],
     queryFn: async () => {
       const res = await api.get("/api/v1/users/me/addresses");
@@ -131,6 +137,8 @@ export default function MyPage() {
     },
     enabled: !!user,
   });
+
+  const addresses = addressData ?? [];
 
   const createAddress = useMutation({
     mutationFn: (data: AddressForm) => api.post("/api/v1/users/me/addresses", data),
@@ -212,10 +220,16 @@ export default function MyPage() {
           </div>
           <div className="text-right shrink-0">
             <p className="text-xs text-zinc-400 mb-0.5">보유 포인트</p>
-            <p className="text-base font-bold tabular-nums">
-              {pointBalance.toLocaleString()}
-              <span className="text-xs font-normal text-zinc-400 ml-0.5">P</span>
-            </p>
+            {pointError && !pointData ? (
+              <button type="button" onClick={() => refetchPoint()} className="text-xs text-zinc-500 underline hover:text-gray-900">
+                불러오지 못했습니다. 다시 시도
+              </button>
+            ) : (
+              <p className="text-base font-bold tabular-nums">
+                {pointBalance.toLocaleString()}
+                <span className="text-xs font-normal text-zinc-400 ml-0.5">P</span>
+              </p>
+            )}
           </div>
         </div>
 
@@ -294,7 +308,13 @@ export default function MyPage() {
             </div>
           )}
 
-          {addresses.length === 0 && editingAddressId !== "new" && (
+          {addressError && !addressData && (
+            <LoadError compact what="배송지를" onRetry={() => refetchAddresses()} />
+          )}
+
+          {addressLoading && <div className="h-20 bg-gray-100 animate-pulse" />}
+
+          {addressData?.length === 0 && editingAddressId !== "new" && (
             <p className="text-sm text-zinc-400 text-center py-4">등록된 배송지가 없습니다</p>
           )}
 

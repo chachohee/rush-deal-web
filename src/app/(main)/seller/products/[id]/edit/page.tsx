@@ -8,7 +8,8 @@ import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
-import { getErrorMessage } from "@/lib/apiError";
+import LoadError from "@/components/ui/LoadError";
+import { getErrorMessage, isNotFound } from "@/lib/apiError";
 import ImageUploader from "@/components/common/ImageUploader";
 
 const CATEGORIES = ["CLOTHES", "SHOES", "BAG", "HEADWEAR", "ACCESSORY", "UNDERWEAR"] as const;
@@ -37,7 +38,7 @@ export default function EditProductPage() {
   const { id } = useParams<{ id: string }>();
   const user = useRequireAuth(["SELLER", "MASTER"]);
 
-  const { data: product, isLoading } = useQuery({
+  const { data: product, isLoading, error, refetch } = useQuery({
     queryKey: ["product", id],
     queryFn: async () => {
       const res = await api.get(`/api/v1/products/${id}`);
@@ -82,6 +83,13 @@ export default function EditProductPage() {
 
   if (!user) return null;
   if (isLoading) return <div className="h-64 bg-gray-100 animate-pulse" />;
+  if (!product) {
+    return isNotFound(error) ? (
+      <div className="text-center py-20 text-zinc-400 text-sm">상품을 찾을 수 없습니다</div>
+    ) : (
+      <LoadError what="상품을" onRetry={() => refetch()} />
+    );
+  }
 
   return (
     <div className="max-w-2xl mx-auto">

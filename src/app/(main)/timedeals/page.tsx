@@ -2,6 +2,7 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import TimeDealCard from "@/components/timedeal/TimeDealCard";
 import { useAuthStore } from "@/store/authStore";
 import { useState } from "react";
@@ -106,15 +107,7 @@ export default function TimeDealsPage() {
           ))}
         </div>
       ) : loadFailed ? (
-        <div role="alert" className="text-center text-zinc-500 py-24 text-sm">
-          <p className="mb-4">타임딜을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.</p>
-          <button
-            onClick={() => refetch()}
-            className="px-8 py-2.5 border border-gray-300 text-sm font-medium text-zinc-600 hover:border-gray-900 hover:text-gray-900 transition-colors"
-          >
-            다시 시도
-          </button>
-        </div>
+        <LoadError what="타임딜을" onRetry={() => refetch()} />
       ) : deals.length === 0 ? (
         <div className="text-center text-zinc-400 py-24 text-sm">
           {EMPTY_MSG[status] ?? "타임딜이 없습니다"}

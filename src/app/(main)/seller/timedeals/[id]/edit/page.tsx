@@ -8,8 +8,9 @@ import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import type { TimeDealDetail } from "@/types";
-import { getErrorMessage } from "@/lib/apiError";
+import { getErrorMessage, isNotFound } from "@/lib/apiError";
 
 const schema = z.object({
   title: z.string().min(1, "제목을 입력해주세요"),
@@ -40,7 +41,7 @@ export default function EditTimeDealPage() {
   const { id } = useParams<{ id: string }>();
   const user = useRequireAuth(["SELLER", "MASTER"]);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["timedeal", id],
     queryFn: async () => {
       const res = await api.get<TimeDealDetail>(`/api/v1/timedeals/${id}`);
@@ -92,6 +93,13 @@ export default function EditTimeDealPage() {
 
   if (!user) return null;
   if (isLoading) return <div className="h-64 bg-gray-100 animate-pulse" />;
+  if (!data) {
+    return isNotFound(error) ? (
+      <div className="text-center py-20 text-zinc-400 text-sm">타임딜을 찾을 수 없습니다</div>
+    ) : (
+      <LoadError what="타임딜을" onRetry={() => refetch()} />
+    );
+  }
 
   return (
     <div className="max-w-2xl mx-auto">

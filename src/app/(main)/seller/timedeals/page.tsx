@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import type { TimeDealSummary } from "@/types";
 
 const STATUS_DOT: Record<string, { label: string; dot: string }> = {
@@ -17,7 +18,7 @@ const STATUS_DOT: Record<string, { label: string; dot: string }> = {
 export default function SellerTimeDealsPage() {
   const user = useRequireAuth(["SELLER", "MASTER"]);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["seller-timedeals"],
     queryFn: async () => {
       const res = await api.get("/api/v1/timedeals/seller/me?size=100&sort=createdAt,desc");
@@ -48,6 +49,8 @@ export default function SellerTimeDealsPage() {
             <div key={i} className="h-16 bg-gray-100 animate-pulse" />
           ))}
         </div>
+      ) : isError && !data ? (
+        <LoadError what="타임딜을" onRetry={() => refetch()} />
       ) : deals.length === 0 ? (
         <div className="text-center py-20 text-zinc-400 text-sm">
           <p className="mb-4">등록된 타임딜이 없어요</p>

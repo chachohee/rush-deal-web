@@ -8,3 +8,9 @@ export function getErrorMessage(error: unknown, fallback: string): string {
   if ((error.response?.status ?? 500) === 500) return fallback;
   return body?.data?.errors?.[0]?.message ?? body?.data?.message ?? body?.message ?? fallback;
 }
+
+/** 대상이 없거나 볼 권한이 없다는 응답인지. 서버 오류·연결 실패와 구분할 때 쓴다. */
+export function isNotFound(error: unknown): boolean {
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return status === 403 || status === 404;
+}

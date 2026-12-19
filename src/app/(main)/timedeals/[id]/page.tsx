@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import api from "@/lib/axios";
-import { getErrorMessage } from "@/lib/apiError";
+import LoadError from "@/components/ui/LoadError";
+import { getErrorMessage, isNotFound } from "@/lib/apiError";
 import { useHydrated } from "@/hooks/useRequireAuth";
 import { useAuthStore } from "@/store/authStore";
 import { useCountdown } from "@/hooks/useCountdown";
@@ -38,7 +39,7 @@ export default function TimeDealDetailPage() {
   const [quantity, setQuantity] = useState(1);
   const { toast } = useToast();
 
-  const { data: dealData, isLoading } = useQuery({
+  const { data: dealData, isLoading, error, refetch } = useQuery({
     queryKey: ["timedeal", id],
     queryFn: async () => (await api.get<TimeDealDetail>(`/api/v1/timedeals/${id}`)).data,
     // 시작·품절·남은 수량이 화면에 반영되도록 끝나기 전까지 주기적으로 다시 읽는다
@@ -46,7 +47,7 @@ export default function TimeDealDetailPage() {
       query.state.data && query.state.data.timeDeal.status !== "ENDED" ? 10_000 : false,
   });
 
-  const { data: addresses } = useQuery<ShippingAddress[]>({
+  const addressQuery = useQuery<ShippingAddress[]>({
     queryKey: ["shipping-addresses"],
     queryFn: async () => {
       const res = await api.get("/api/v1/users/me/addresses");
@@ -55,7 +56,7 @@ export default function TimeDealDetailPage() {
     enabled: !!user,
   });
 
-  const { data: pointData } = useQuery({
+  const pointQuery = useQuery({
     queryKey: ["point-balance"],
     queryFn: async () => {
       const res = await api.get<{ balance: number }>("/api/v1/points/balance");
@@ -68,11 +69,21 @@ export default function TimeDealDetailPage() {
   const dealProducts = dealData?.timeDealProdutResultList ?? [];
   const productId = dealProducts[0]?.productId ?? "";
 
-  const { data: product } = useQuery({
+  const productQuery = useQuery({
     queryKey: ["product", productId],
     queryFn: async () => (await api.get<ProductDetail>(`/api/v1/products/${productId}`)).data,
     enabled: !!user && !!productId,
   });
+
+  const addresses = addressQuery.data;
+  const pointData = pointQuery.data;
+  const product = productQuery.data;
+  // 주문에 필요한 정보 중 불러오지 못한 것
+  const failedInfo = [
+    { name: "배송지", query: addressQuery },
+    { name: "포인트", query: pointQuery },
+    { name: "옵션", query: productQuery },
+  ].filter(({ query }) => query.isError && !query.data);
 
   const title = timeDeal?.timeDealInfo.title ?? "";
   const description = timeDeal?.timeDealInfo.description ?? "";
@@ -203,7 +214,13 @@ export default function TimeDealDetailPage() {
     );
   }
 
-  if (!timeDeal) return <div className="text-center py-20 text-zinc-400 text-sm">타임딜을 찾을 수 없습니다</div>;
+  if (!timeDeal) {
+    return isNotFound(error) ? (
+      <div className="text-center py-20 text-zinc-400 text-sm">타임딜을 찾을 수 없습니다</div>
+    ) : (
+      <LoadError what="타임딜을" onRetry={() => refetch()} />
+    );
+  }
 
   const pad = (n: number) => String(n).padStart(2, "0");
   const canOrder = queue?.status === "ACTIVE";
@@ -268,6 +285,15 @@ export default function TimeDealDetailPage() {
                 <span>배송지를 등록해야 주문할 수 있습니다</span>
                 <button onClick={() => router.push("/mypage")} className="font-semibold underline">
                   등록하기
+                </button>
+              </div>
+            )}
+
+            {step !== "ordered" && isActive && canBuy && failedInfo.length > 0 && (
+              <div role="alert" className="px-4 py-3 border-l-2 border-amber-400 bg-amber-50 text-xs text-amber-700 flex items-center justify-between">
+                <span>{failedInfo.map((f) => f.name).join("·")} 정보를 불러오지 못했습니다</span>
+                <button onClick={() => failedInfo.forEach((f) => f.query.refetch())} className="font-semibold underline">
+                  다시 시도
                 </button>
               </div>
             )}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import { useAuthStore } from "@/store/authStore";
 
 interface Notification {
@@ -32,7 +33,7 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const { data: notifications = [] } = useQuery<Notification[]>({
+  const { data, isLoading, isError, refetch } = useQuery<Notification[]>({
     queryKey: ["notifications"],
     queryFn: async () => {
       const res = await api.get("/api/v1/notifications?size=20");
@@ -40,6 +41,8 @@ export default function NotificationBell() {
     },
     enabled: !!user,
   });
+
+  const notifications = data ?? [];
 
   const { data: unread } = useQuery<{ count: number }>({
     queryKey: ["notifications-unread"],
@@ -112,7 +115,11 @@ export default function NotificationBell() {
             )}
           </div>
           <div className="flex-1 overflow-y-auto">
-            {notifications.length === 0 ? (
+            {isError && !data ? (
+              <LoadError compact what="알림을" onRetry={() => refetch()} />
+            ) : isLoading ? (
+              <p className="p-8 text-center text-xs text-zinc-400">불러오는 중...</p>
+            ) : notifications.length === 0 ? (
               <p className="p-8 text-center text-xs text-zinc-400">알림이 없습니다</p>
             ) : (
               notifications.map((n) => {

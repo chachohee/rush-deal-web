@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import api from "@/lib/axios";
+import LoadError from "@/components/ui/LoadError";
 import { useToast } from "@/components/ui/Toast";
 import type { Product } from "@/types";
 import { getErrorMessage } from "@/lib/apiError";
@@ -13,7 +14,7 @@ export default function SellerProductsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["seller-products"],
     queryFn: async () => {
       const res = await api.get("/api/v1/products/seller/me?size=100&sort=createdAt,desc");
@@ -62,6 +63,8 @@ export default function SellerProductsPage() {
             <div key={i} className="h-16 bg-gray-100 animate-pulse" />
           ))}
         </div>
+      ) : isError && !data ? (
+        <LoadError what="상품을" onRetry={() => refetch()} />
       ) : products.length === 0 ? (
         <div className="text-center py-20 text-zinc-400 text-sm">
           <p className="mb-4">등록된 상품이 없어요</p>
