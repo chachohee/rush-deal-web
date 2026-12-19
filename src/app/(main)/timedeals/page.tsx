@@ -30,6 +30,8 @@ export default function TimeDealsPage() {
   const {
     data,
     isLoading,
+    isError,
+    refetch,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -63,6 +65,9 @@ export default function TimeDealsPage() {
     data?.pages[0]?.data?.totalElements ??
     deals.length;
 
+  // 서버 오류로 하나도 못 불러온 경우. 타임딜이 없는 것과 구분해서 보여 준다
+  const loadFailed = isError && !data;
+
   return (
     <div>
       {!user && (
@@ -73,7 +78,9 @@ export default function TimeDealsPage() {
 
       <div className="flex items-end justify-between mb-6">
         <h1 className="text-2xl font-bold tracking-tight">타임딜</h1>
-        <p className="text-xs text-zinc-400 tabular-nums">{totalElements}개</p>
+        {!loadFailed && (
+          <p className="text-xs text-zinc-400 tabular-nums">{totalElements}개</p>
+        )}
       </div>
 
       <div className="flex gap-0 mb-8 border-b border-gray-200">
@@ -97,6 +104,16 @@ export default function TimeDealsPage() {
           {Array.from({ length: PAGE_SIZE }).map((_, i) => (
             <div key={i} className="aspect-square bg-gray-100 animate-pulse" />
           ))}
+        </div>
+      ) : loadFailed ? (
+        <div role="alert" className="text-center text-zinc-500 py-24 text-sm">
+          <p className="mb-4">타임딜을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.</p>
+          <button
+            onClick={() => refetch()}
+            className="px-8 py-2.5 border border-gray-300 text-sm font-medium text-zinc-600 hover:border-gray-900 hover:text-gray-900 transition-colors"
+          >
+            다시 시도
+          </button>
         </div>
       ) : deals.length === 0 ? (
         <div className="text-center text-zinc-400 py-24 text-sm">
