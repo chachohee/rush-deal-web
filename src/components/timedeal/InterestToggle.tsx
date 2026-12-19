@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
+import { useToast } from "@/components/ui/Toast";
 import { useAuthStore } from "@/store/authStore";
 
 interface Props {
@@ -14,6 +16,7 @@ export default function InterestToggle({ timeDealId, size = "sm" }: Props) {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const { data } = useQuery({
     queryKey: ["interest", timeDealId],
@@ -34,8 +37,9 @@ export default function InterestToggle({ timeDealId, size = "sm" }: Props) {
       queryClient.setQueryData(["interest", timeDealId], { interested: true });
       return { prev };
     },
-    onError: (_e, _v, ctx) => {
+    onError: (e, _v, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(["interest", timeDealId], ctx.prev);
+      toast(getErrorMessage(e, "관심 등록을 하지 못했습니다"), "error");
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["interest", timeDealId] });
@@ -51,8 +55,9 @@ export default function InterestToggle({ timeDealId, size = "sm" }: Props) {
       queryClient.setQueryData(["interest", timeDealId], { interested: false });
       return { prev };
     },
-    onError: (_e, _v, ctx) => {
+    onError: (e, _v, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(["interest", timeDealId], ctx.prev);
+      toast(getErrorMessage(e, "관심 등록을 해제하지 못했습니다"), "error");
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["interest", timeDealId] });

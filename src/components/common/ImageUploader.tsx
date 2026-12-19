@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import api from "@/lib/axios";
+import { getErrorMessage } from "@/lib/apiError";
 
 interface Props {
   value?: string | null;
@@ -35,8 +36,8 @@ export default function ImageUploader({ value, onChange, className }: Props) {
         headers: { "Content-Type": "multipart/form-data" },
       });
       onChange(data.imageUrl);
-    } catch {
-      setError("업로드에 실패했습니다. 다시 시도해주세요.");
+    } catch (e) {
+      setError(getErrorMessage(e, "이미지를 올리지 못했습니다. 잠시 후 다시 시도해주세요."));
     } finally {
       setUploading(false);
     }

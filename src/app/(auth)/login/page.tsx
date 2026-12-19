@@ -45,7 +45,7 @@ export default function LoginPage() {
       router.push("/timedeals");
     } catch (e) {
       setError("root", {
-        message: getErrorMessage(e, "로그인하지 못했습니다. 잠시 후 다시 시도해주세요"),
+        message: getErrorMessage(e, "로그인하지 못했습니다. 잠시 후 다시 시도해주세요."),
       });
     }
   };

@@ -78,7 +78,7 @@ export default function PaymentPage() {
 
       if (payResult?.code) {
         setStatus("error");
-        setErrorMsg(payResult.message ?? "결제가 취소됐습니다.");
+        setErrorMsg(payResult.message ?? "결제가 취소되었습니다.");
         return;
       }
 

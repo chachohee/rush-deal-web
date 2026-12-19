@@ -19,16 +19,16 @@ const profileSchema = z.object({
   name: z.string().min(1, "이름을 입력해주세요"),
   password: z.string().optional()
     .refine((v) => !v || v.length >= 8, { message: "비밀번호는 8자 이상이어야 합니다" })
-    .refine((v) => !v || /[!@#$%^&*]/.test(v), { message: "특수문자를 포함해야 합니다" }),
+    .refine((v) => !v || /[!@#$%^&*]/.test(v), { message: "특수문자(!@#$%^&*)를 하나 이상 포함해야 합니다" }),
 });
 
 const addressSchema = z.object({
-  recipientName: z.string().min(1, "수령인 이름을 입력해주세요"),
-  recipientPhone: z.string().regex(/^01[0-9]{8,9}$/, "형식: 01012345678 (하이픈 없이)"),
+  recipientName: z.string().min(1, "수령인 이름을 입력해주세요").max(50, "수령인 이름은 50자 이내여야 합니다"),
+  recipientPhone: z.string().regex(/^01[0-9]{8,9}$/, "휴대폰 번호를 하이픈 없이 입력해주세요 (예: 01012345678)"),
   zipCode: z.string().regex(/^[0-9]{5}$/, "우편번호 5자리를 입력해주세요"),
-  addressBase: z.string().min(1, "기본 주소를 입력해주세요"),
-  addressDetail: z.string().min(1, "상세 주소를 입력해주세요"),
-  deliveryMessage: z.string().max(100).optional(),
+  addressBase: z.string().min(1, "기본 주소를 입력해주세요").max(255, "기본 주소는 255자 이내여야 합니다"),
+  addressDetail: z.string().min(1, "상세 주소를 입력해주세요").max(255, "상세 주소는 255자 이내여야 합니다"),
+  deliveryMessage: z.string().max(100, "배송 메시지는 100자 이내여야 합니다").optional(),
 });
 
 type ProfileForm = z.infer<typeof profileSchema>;
@@ -89,6 +89,7 @@ function AddressFormComp({
       <div>
         <label className={labelCls}>배송 메시지 (선택)</label>
         <input {...register("deliveryMessage")} placeholder="문 앞에 놓아주세요" className={inputCls} />
+        {errors.deliveryMessage && <p className="text-red-500 text-xs mt-1">{errors.deliveryMessage.message}</p>}
       </div>
       <div className="flex gap-2 pt-1">
         <button type="submit" disabled={isPending}
@@ -194,7 +195,7 @@ export default function MyPage() {
       setIsEditingProfile(false);
       toast("프로필이 수정되었습니다", "success");
     } catch (e) {
-      setError("root", { message: getErrorMessage(e, "수정에 실패했습니다. 다시 시도해주세요.") });
+      setError("root", { message: getErrorMessage(e, "프로필을 수정하지 못했습니다. 잠시 후 다시 시도해주세요.") });
     }
   };
 

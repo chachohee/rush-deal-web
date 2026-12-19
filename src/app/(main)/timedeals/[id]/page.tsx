@@ -300,7 +300,7 @@ export default function TimeDealDetailPage() {
 
             {queueError && (
               <p className="px-4 py-3 border border-red-200 bg-red-50 text-xs text-red-600">
-                {getErrorMessage(queueError, "대기열 정보를 확인하지 못했습니다")} 다시 진입해주세요.
+                {getErrorMessage(queueError, "대기열 정보를 확인하지 못했습니다.")} 다시 진입해주세요.
               </p>
             )}
 

@@ -11,7 +11,7 @@ import PasswordInput from "@/components/ui/PasswordInput";
 
 const schema = z.object({
   email: z.string().email("올바른 이메일을 입력해주세요"),
-  password: z.string().min(8, "비밀번호는 8자 이상").regex(/[!@#$%^&*]/, "특수문자를 포함해야 합니다"),
+  password: z.string().min(8, "비밀번호는 8자 이상이어야 합니다").regex(/[!@#$%^&*]/, "특수문자(!@#$%^&*)를 하나 이상 포함해야 합니다"),
   name: z.string().min(1, "이름을 입력해주세요"),
   role: z.enum(["USER", "SELLER"]),
 });
@@ -31,7 +31,7 @@ export default function SignupPage() {
       await api.post("/api/v1/auth/signup", data);
       router.push("/login");
     } catch (e) {
-      setError("root", { message: getErrorMessage(e, "회원가입에 실패했습니다. 잠시 후 다시 시도해주세요") });
+      setError("root", { message: getErrorMessage(e, "회원가입에 실패했습니다. 잠시 후 다시 시도해주세요.") });
     }
   };
 

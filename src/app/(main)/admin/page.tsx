@@ -387,7 +387,7 @@ export default function AdminPage() {
           });
         } catch (e) {
           // 정책은 이미 만들어졌으므로 생성 실패로 처리하지 않는다
-          toast(`정책은 만들었지만 타임딜 시간은 바꾸지 못했습니다: ${getErrorMessage(e, "서버 오류")}`, "error");
+          toast(`정책은 만들었지만 타임딜 시간은 바꾸지 못했습니다. ${getErrorMessage(e, "잠시 후 타임딜 수정 화면에서 바꿔주세요.")}`, "error");
         }
       }
     },
